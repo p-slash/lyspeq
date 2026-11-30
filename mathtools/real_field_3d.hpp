@@ -61,6 +61,7 @@ public:
     RealField3D(bool cic=true);
     RealField3D(const RealField3D &rhs) = delete;
     RealField3D(RealField3D &&rhs) = delete;
+    ~RealField3D() { free(); };
     explicit operator bool() const { return p_x2k != nullptr; }
 
     /* Copy constructor. Need to call construct! */
@@ -82,17 +83,14 @@ public:
     std::function<double(float[3])> forwardInterpolate;
     std::function<void(float[3], double)> reverseInterpolate;
 
-    ~RealField3D() {
-        fftw_destroy_plan(p_x2k);
-        fftw_destroy_plan(p_k2x);
-    };
-
     void free() {
         field_k.reset();  _field_x.reset();
         iasgn_window_xy.reset();  iasgn_window_z.reset();
         iasgn_window_xy2.reset();  iasgn_window_z2.reset();
-        fftw_destroy_plan(p_x2k);
-        fftw_destroy_plan(p_k2x);
+        if (p_x2k != nullptr)
+            fftw_destroy_plan(p_x2k);
+        if (p_k2x != nullptr)
+            fftw_destroy_plan(p_k2x);
         p_x2k = nullptr;  p_k2x = nullptr;
     }
 

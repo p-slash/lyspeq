@@ -88,45 +88,46 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    Qu3DEstimator qps(config);
+    auto qps = std::make_unique<Qu3DEstimator>(config);
     bool test_symmetry = config.getInteger("TestSymmetry") > 0;
     bool test_hsqrt = config.getInteger("TestHsqrt") > 0;
     config.checkUnusedKeys();
 
-    if (qps.max_eval_enabled)
-        qps.estimateMaxEvals();
+    if (qps->max_eval_enabled)
+        qps->estimateMaxEvals();
 
     if (test_symmetry)
-        qps.testSymmetry();
+        qps->testSymmetry();
 
     if (test_hsqrt)
-        qps.testCovSqrt();
+        qps->testCovSqrt();
 
-    if (qps.test_gaussian_field) {
-        if (qps.mock_grid_res_factor > 1) {
-            qps.replaceDeltasWithHighResGaussianField();
+    if (qps->test_gaussian_field) {
+        if (qps->mock_grid_res_factor > 1) {
+            qps->replaceDeltasWithHighResGaussianField();
             goto EndOptimalQu3DNormally;
         }
         else {
-            qps.replaceDeltasWithGaussianField();
+            qps->replaceDeltasWithGaussianField();
         }
     }
 
-    qps.estimatePower();
+    qps->estimatePower();
 
-    if (qps.total_bias_enabled)
-        qps.estimateTotalBiasMc();
+    if (qps->total_bias_enabled)
+        qps->estimateTotalBiasMc();
 
-    if (qps.total_bias_direct_enabled)
-        qps.estimateTotalBiasDirect();
+    if (qps->total_bias_direct_enabled)
+        qps->estimateTotalBiasDirect();
 
-    if (qps.noise_bias_enabled)
-        qps.estimateNoiseBiasMc();
+    if (qps->noise_bias_enabled)
+        qps->estimateNoiseBiasMc();
 
-    if (qps.fisher_direct_enabled)
-        qps.estimateFisherDirect();
+    if (qps->fisher_direct_enabled)
+        qps->estimateFisherDirect();
 
 EndOptimalQu3DNormally:
+    qps.reset();
     myomp::clean_fftw();
     mympi::finalize();
     return 0;
