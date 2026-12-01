@@ -1,6 +1,10 @@
 #ifndef SHT_HPP
 #define SHT_HPP
+
 #include <algorithm>
+#include <memory>
+#include <vector>
+
 #include "sht.h"
 
 /**
@@ -161,7 +165,7 @@ public:
      * @param theta Colatitude in [0, pi].
      * @param phi   Longitude in [0, 2pi).
      */
-    double interpolate(double theta, double phi) const {
+    double forwardInterpolate(double theta, double phi) const {
         double result = 0;
         forward_sphere_pm_1(
             map.matrix, &theta, &phi, &result, pm_order, 1, quarter_nspace);
@@ -180,6 +184,92 @@ public:
     void reverseInterpolate(double theta, double phi, double val) {
         reverse_sphere_pm_1(
             map.matrix, &theta, &phi, &val, pm_order, 1, quarter_nspace);
+    }
+};
+
+class RadialSHT
+{
+    float R1, R2, _dr;
+    int NSHELLS;
+    std::vector<std::unique_ptr<SHT>> shells;
+public:
+    /**
+     * Constructor for RadialSHT.
+     *
+     * @param r1    Inner radius.
+     * @param r2    Outer radius.
+     * @param nr    Number of shells.
+     * @param ellmax Maximum multipole l of the expansion.
+     * @param pm_o   Particle-mesh interpolation order (<= 10). Higher is
+     *               more accurate but wider (2 * pm_o + 2 cells per axis).
+     * @param nsp    Number of grid points around a full great circle
+     *               (delta = 2 pi / nsp). Must be a multiple of 4 and
+     *               oversample ellmax.
+     */
+    RadialSHT(double r1, double r2, int nr,long ellmax, int pm_o, long nsp)
+        : R1(r1), R2(r2), NSHELLS(nr)
+    {
+        _dr = (R2 - R1) / NSHELLS;
+        shells.reserve(NSHELLS);
+        for (int i = 0; i < NSHELLS; i++)
+            shells.push_back(std::make_unique<SHT>(ellmax, pm_o, nsp));
+    }
+    RadialSHT(const RadialSHT&) = delete;
+    RadialSHT& operator=(const RadialSHT&) = delete;
+
+    /**
+     * Interpolate the map at a given radius and angular coordinates.
+     *
+     * @param r     Radius in [R1, R2].
+     * @param theta Colatitude in [0, pi].
+     * @param phi   Longitude in [0, 2pi).
+     */
+    double forwardInterpolate(float r, double theta, double phi) const {
+        int i1 = static_cast<int>((r - R1) / _dr);
+        int i2 = std::clamp(i1 + 1, 0, NSHELLS - 1);
+        double w2 = (r - (R1 + i1 * _dr)) / _dr;
+        double w1 = 1 - w2;
+        return w1 * shells[i1]->forwardInterpolate(theta, phi) +
+               w2 * shells[i2]->forwardInterpolate(theta, phi);
+    }
+
+    /**
+     * Reverse interpolate the map at a given radius and angular coordinates.
+     *
+     * @param r     Radius in [R1, R2].
+     * @param theta Colatitude in [0, pi].
+     * @param phi   Longitude in [0, 2pi).
+     * @param val   Value to deposit on the map.
+     */
+    void reverseInterpolate(float r, double theta, double phi, double val) {
+        int i1 = static_cast<int>((r - R1) / _dr);
+        int i2 = std::clamp(i1 + 1, 0, NSHELLS - 1);
+        double w2 = (r - (R1 + i1 * _dr)) / _dr;
+        double w1 = 1 - w2;
+        shells[i1]->reverseInterpolate(theta, phi, w1 * val);
+        shells[i2]->reverseInterpolate(theta, phi, w2 * val);
+    }
+
+    void zeroAlm() {
+        for (auto& shell : shells) {
+            shell->zeroAlm();
+        }
+    }
+    void zeroMap() {
+        for (auto& shell : shells) {
+            shell->zeroMap();
+        }
+    }
+
+    void analysis() {
+        for (auto& shell : shells) {
+            shell->analysis();
+        }
+    }
+    void synthesis() {
+        for (auto& shell : shells) {
+            shell->synthesis();
+        }
     }
 };
 #endif // SHT_HPP
