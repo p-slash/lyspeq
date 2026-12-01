@@ -1,6 +1,7 @@
 #ifndef FIDUCIAL_COSMOLOGY_H
 #define FIDUCIAL_COSMOLOGY_H
 
+#include <cmath>
 #include <string>
 #include "io/config_file.hpp"
 
@@ -36,6 +37,54 @@ namespace fidcosmo
     // Currently growth factor is always given Palanqu Delabrouille fit.
     extern double (*fiducialPowerGrowthFactor)(double z_ij, double k_kn, double z_zm, void *params);
     extern double FID_LOWEST_K, FID_HIGHEST_K;
+    namespace pd13
+    {
+        // Defined values for PD fit
+        // K_0 in s km^-1
+        const static double K_0 = 0.009, Z_0 = 3.0;
+
+        // Fitting function has the form in Palanque-Delabrouille et al. 2013
+        // Added a Lorentzian decay to suppress small scale power
+        typedef struct
+        {
+            double A;
+            double n;
+            double alpha;
+
+            double B;
+            double beta;
+
+            double lambda;
+        } pd13_fit_params;
+    
+        // Default parameters are fit parameters if not specified in config file.
+        extern pd13_fit_params FIDUCIAL_PD13_PARAMS;
+    }
+
+    inline double guidePower(double k) {
+        // constexpr double Z0 = 3.0;
+        // return fiducialPowerSpectrum(k, Z0, &pd13::FIDUCIAL_PD13_PARAMS);
+        constexpr double kF = 5e-4;
+        return kF / (k * k + kF * kF);
+    }
+    inline double solveGuidePower(double gk, int &status) {
+        constexpr double kF = 5e-4;
+        double keff2 = kF / gk - kF * kF;
+        if (keff2 < 0) {
+            status = -1;
+            return 0;
+        }
+        status = 0;
+        return sqrt(keff2);
+    }
+    inline
+    double spectralWindowFunc2(double k, double dv_kms, double R_kms) {
+        if (k == 0)  return 1.;
+        double kr = k * R_kms, r = exp(-kr * kr), x = k * dv_kms / 2.;
+        if (dv_kms == 0)  return r;
+        x = sin(x) / x;
+        return x * x * r;
+    }
 
     /* This function reads following keys from config file:
     FiducialPowerFile: string
@@ -56,46 +105,8 @@ namespace fidcosmo
     // finally power values as doubles.
     // Power is ordered for each redshift bin
     void setFiducialPowerFromFile(const std::string &fname);
-
-    namespace pd13
-    {
-        // Fitting function has the form in Palanque-Delabrouille et al. 2013
-        // Added a Lorentzian decay to suppress small scale power
-        typedef struct
-        {
-            double A;
-            double n;
-            double alpha;
-
-            double B;
-            double beta;
-
-            double lambda;
-        } pd13_fit_params;
-    
-        // Default parameters are fit parameters if not specified in config file.
-        extern pd13_fit_params FIDUCIAL_PD13_PARAMS;
-    }
 }
 
 namespace fidpd13 = fidcosmo::pd13;
-
-// Data structures to integrate signal and derivative matrix expressions
-struct spectrograph_windowfn_params
-{
-    double delta_v_ij;
-    double z_ij;
-    double pixel_width;
-    double spectrograph_res;    // This is 1 sigma km/s resolution
-};
-
-struct sq_integrand_params
-{
-    fidpd13::pd13_fit_params            *fiducial_pd_params;
-    struct spectrograph_windowfn_params *spec_window_params;
-};
-
-double q_matrix_integrand(double k, void *params);
-double signal_matrix_integrand(double k, void *params);
 
 #endif

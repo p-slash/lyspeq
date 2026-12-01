@@ -9,7 +9,7 @@
 
 #include "io/config_file.hpp"
 
-#define __LYSPEQ_VERSION__ "6.1.0"
+#define __LYSPEQ_VERSION__ "6.1.1"
 
 // Debugging flags. Comment out to turn off
 // #define DEBUG_MATRIX_OUT
@@ -72,30 +72,36 @@ namespace process
 
 namespace specifics
 {
+    constexpr int NDBT = 4;
     extern bool
         TURN_OFF_SFID, SMOOTH_LOGK_LOGP, USE_RESOLUTION_MATRIX, 
-        REDSHIFT_GROWTH_ON, USE_PRECOMPUTED_FISHER, FAST_BOOTSTRAP,
-        SAVE_BOOTREALIZATIONS;
+        REDSHIFT_GROWTH_ON, KDEPENDENT_REDSHIFT_GROWTH,
+        USE_PRECOMPUTED_FISHER, FAST_BOOTSTRAP,
+        SAVE_BOOTREALIZATIONS, AUTO_FISHER_DAMPING, PERFORM_TIMINGS_RUN;
     extern double CHISQ_CONVERGENCE_EPS;
     extern int
         CONT_LOGLAM_MARG_ORDER, CONT_LAM_MARG_ORDER, CONT_NVECS,
-        NUMBER_OF_CHUNKS, NUMBER_OF_BOOTS, OVERSAMPLING_FACTOR;
+        NUMBER_OF_CHUNKS, NUMBER_OF_BOOTS, OVERSAMPLING_FACTOR,
+        RFWHM_ROUNDING;
     extern double RESOMAT_DECONVOLUTION_M, MIN_SNR_CUT;
     extern qio::ifileformat INPUT_QSO_FILE;
 
     extern double MAX_FOREST_LENGTH_V, MIN_FOREST_LENGTH_V, MAX_PIXEL_LENGTH_V;
 
     const config_map specifics_default_parameters ({
-        {"MinimumSnrCut", "0"}, {"InputIsPicca", "-1"}, {"UseResoMatrix", "-1"},
+        {"MinimumSnrCut", "0"}, {"InputIsPicca", "1"}, {"UseResoMatrix", "1"},
         {"ResoMatDeconvolutionM", "-1"}, {"OversampleRmat", "-1"},
         {"DynamicChunkNumber", "1"}, {"TurnOffBaseline", "-1"},
         {"SmoothLnkLnP", "1"}, {"ChiSqConvergence", "1e-2"},
-        {"RedshiftGrowthOn", "-1"},
+        {"RedshiftGrowthOn", "-1"}, {"KdependentRedshiftGrowth", "-1"},
+        {"AutoFisherDamping", "-1"},
         {"MaximumForestLength", "3.5e4"}, {"MaximumMeanPixelSize", "150.0"},
         {"ContinuumLogLambdaMargOrder", "1"}, {"ContinuumLambdaMargOrder", "-1"},
         {"PrecomputedFisher", ""}, {"Targetids2Ignore", ""},
         {"NumberOfBoots", "20000"}, {"FastBootstrap", "1"},
-        {"SaveBootstrapRealizations", "0"} });
+        {"SaveBootstrapRealizations", "0"}, {"RfwhmRoundingFactor", "100"},
+        {"PerformTimingsRun", "-1"}
+     });
 
     /* This function reads following keys from config file:
     MinimumSnrCut: double, default: 0
@@ -112,6 +118,9 @@ namespace specifics
     OversampleRmat: int
         Oversample the resolution matrix by this factor per row. Off when <= 0
         and by default.
+    RfwhmRoundingFactor: int
+        Rounding factor for the resolution FWHM. For example, 100 rounds
+        to 2 decimal places.
     DynamicChunkNumber: int
         Dynamiccaly chunk spectra into this number when > 1. Off by default.
     TurnOffBaseline: int
@@ -123,6 +132,8 @@ namespace specifics
         Criteria for chi square convergance. Valid when > 0. Default is 1e-2
     RedshiftGrowthOn: int, default: -1
         Multiply derivative matrices with a power scaling of redshift.
+    AutoFisherDamping: int, default: -1
+        If > 0, automatically add a damping term to the Fisher matrix to stabilize the inversion
     MaximumForestLength: double, default: 3.5e4
         Maximum length of the forest to use in dynamic chunking. Accurate
         values enable a consistent maximum length of each chunk. The max
@@ -145,28 +156,41 @@ namespace specifics
         Fast bootstrap method. Does not recalculates the Fisher matrix. Default 1
     SaveBootstrapRealizations: int
         Saves bootstrap realizations. Default 0
+    PerformTimingsRun: int
+        If > 0, performs a timing run. Default -1.
     */
     void readSpecifics(ConfigFile &config);
 
     void printBuildSpecifics(FILE *toWrite=NULL);
+
+    inline
+    int getNearestResolutionFwhm(double R_kms)
+    {
+        return int(SPEED_OF_LIGHT / R_kms / ONE_SIGMA_2_FWHM / RFWHM_ROUNDING + 0.5) * RFWHM_ROUNDING;
+    }
 }
 
 namespace bins
 {
-    enum BinningMethod { TophatBinningMethod, TriangleBinningMethod };
+    enum BinningMethod {
+        TophatBinningMethod, LinearBinningMethod, TSCBinningMethod,
+        HanningBinningMethod
+    };
     // Binning numbers
     // One last bin is created when LAST_K_EDGE is set in config to absorb high k power such as alias effect.
     // This last bin is calculated into covariance matrix, smooth power spectrum fitting or convergence test.
     // TOTAL_KZ_BINS = NUMBER_OF_K_BANDS * NUMBER_OF_Z_BINS
     extern int
         NUMBER_OF_K_BANDS, NUMBER_OF_Z_BINS, FISHER_SIZE, TOTAL_KZ_BINS,
-        NewDegreesOfFreedom, NKLIN, NKLOG;
-    extern std::vector<double> KBAND_EDGES, KBAND_CENTERS, ZBIN_CENTERS;
+        NewDegreesOfFreedom, NKLIN, NKLOG,  NZ_MINUS_ONE;
+    extern std::vector<double>
+        KBAND_EDGES, KBAND_CENTERS, ZBIN_CENTERS, KCENTER_CORRECTIONS;
     extern double Z_BIN_WIDTH, Z_LOWER_EDGE, Z_UPPER_EDGE, K0, DKLIN, DKLOG;
-    extern BinningMethod Z_BINNING_METHOD;
+    extern BinningMethod Z_BINNING_METHOD, K_BINNING_METHOD;
 
     const config_map bins_default_parameters ({
-        {"K0", "0"}, {"LastKEdge", "-1"}, {"RedshiftBinningMethod", "1"}
+        {"K0", "0"}, {"LastKEdge", "-1"}, {"KBinningMethod", "0"},
+        {"RedshiftBinningMethod", "1"}
     });
     /* This function reads following keys from config file:
     K0: double
@@ -184,11 +208,17 @@ namespace bins
     LastKEdge: double
         The last k edge will be this by adding a k bin if the value is valid.
     RedshiftBinningMethod: int
+        0: Top-hat, 1: Linear, 2: TSC. Edge bins absorb the weights of
+        non-existent bins so that weights sum to 1 for every z.
+    KBinningMethod: int
+        0: Top-hat, 1: Linear, 2: Hanning. Default is Tophat.
     FirstRedshiftBinCenter: double
     RedshiftBinWidth: double
     NumberOfRedshiftBins: double
     */
     void readBins(ConfigFile &config);
+    void getKBinLoCeHi(int kn, double &klo, double &khi, double &kc);
+    double getKBinKernel(double k, int kn, double klo, double khi, double kc);
     // void setUpBins(double k0, int nlin, double dklin, int nlog, double dklog, double klast, double z0);
 
     // returns -1 if below, NUMBER_OF_Z_BINS if above
@@ -223,8 +253,18 @@ namespace mytime
     extern double time_spent_on_q_interp, time_spent_on_q_copy;
     extern long   number_of_times_called_setq, number_of_times_called_setsfid;
 
+    extern std::vector<double> scalingCoefficients;
+    extern std::vector<double> one_chunk_times, one_chunk_coefficients;
+
     void printfTimeSpentDetails();
     void writeTimeLogHeader();
+
+    static void reserveChunkTimeVectors(int N) {
+        one_chunk_times.reserve(N);
+        one_chunk_coefficients.reserve(N * 4);
+    }
+    void getScalingCoefficients(double Nq, double Nd, double p[4]);
+    double timeScalingFunction(int Nd, int Nq);
 
     class Timer
     {

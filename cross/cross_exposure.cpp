@@ -33,7 +33,7 @@ void _saveQuasarResults(const targetid_quasar_map &quasars) {
         bfile.writeChunk(
             pk, nk, tk,
             qso->fisher_matrix.get(), qso->ndim, qso->istart,
-            targetid, qso->z_qso, qso->ra, qso->dec);
+            targetid, qso->z_qso, qso->ra, qso->dec, 0);
     }
 
     LOG::LOGGER.STD("Quasar results are saved.\n");
@@ -205,7 +205,7 @@ void OneDCrossExposureQMLE::xQmlEstimate() {
     if (!specifics::USE_PRECOMPUTED_FISHER)
         mympi::allreduceInplace(fisher_matrix_sum.get(), bins::FISHER_SIZE);
 
-    for (int dbt_i = 0; dbt_i < 3; ++dbt_i)
+    for (int dbt_i = 0; dbt_i < specifics::NDBT; ++dbt_i)
         mympi::allreduceInplace(
             dbt_estimate_sum_before_fisher_vector[dbt_i].get(),
             bins::TOTAL_KZ_BINS);
@@ -255,7 +255,8 @@ void OneDCrossExposureQMLE::xQmlEstimate() {
 
     if (specifics::NUMBER_OF_BOOTS > 0) {
         PoissonBootstrapper pbooter(
-            specifics::NUMBER_OF_BOOTS, solver_invfisher_matrix.get());
+            specifics::NUMBER_OF_BOOTS, solver_invfisher_matrix.get(),
+            fitsfile_ptr.get());
 
         std::vector<std::unique_ptr<OneQSOEstimate>> local_queue;
         local_queue.reserve(quasars.size());

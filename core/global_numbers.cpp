@@ -65,15 +65,16 @@ namespace specifics
 {
     double CHISQ_CONVERGENCE_EPS = 0.01;
     bool TURN_OFF_SFID, SMOOTH_LOGK_LOGP, USE_RESOLUTION_MATRIX,
-         REDSHIFT_GROWTH_ON, USE_PRECOMPUTED_FISHER, FAST_BOOTSTRAP,
-         SAVE_BOOTREALIZATIONS;
+         REDSHIFT_GROWTH_ON, KDEPENDENT_REDSHIFT_GROWTH,
+         USE_PRECOMPUTED_FISHER, FAST_BOOTSTRAP,
+         SAVE_BOOTREALIZATIONS, AUTO_FISHER_DAMPING, PERFORM_TIMINGS_RUN;
     int CONT_LOGLAM_MARG_ORDER = 1, CONT_LAM_MARG_ORDER = 1, 
         CONT_NVECS = 3, NUMBER_OF_CHUNKS = 1, NUMBER_OF_BOOTS = 0;
     double RESOMAT_DECONVOLUTION_M = 0, MIN_SNR_CUT = 0,
            MAX_FOREST_LENGTH_V = 0, MIN_FOREST_LENGTH_V = 0,
            MAX_PIXEL_LENGTH_V = 0;
     qio::ifileformat INPUT_QSO_FILE = qio::Binary;
-    int OVERSAMPLING_FACTOR = -1;
+    int OVERSAMPLING_FACTOR = -1, RFWHM_ROUNDING = 100;
 
     void calcNvecs()
     {
@@ -98,39 +99,41 @@ namespace specifics
 
         MIN_SNR_CUT = config.getDouble("MinimumSnrCut");
         RESOMAT_DECONVOLUTION_M = config.getDouble("ResoMatDeconvolutionM");
-        OVERSAMPLING_FACTOR = config.getInteger("OversampleRmat", -1);
-        NUMBER_OF_CHUNKS = std::max(1, config.getInteger("DynamicChunkNumber", 1));
+        OVERSAMPLING_FACTOR = config.getInteger("OversampleRmat");
+        NUMBER_OF_CHUNKS = std::max(1, config.getInteger("DynamicChunkNumber"));
         NUMBER_OF_BOOTS = config.getInteger("NumberOfBoots");
 
-        MAX_FOREST_LENGTH_V = config.getDouble("MaximumForestLength", 3.5e4);
+        MAX_FOREST_LENGTH_V = config.getDouble("MaximumForestLength");
         MAX_FOREST_LENGTH_V /= NUMBER_OF_CHUNKS;
         MIN_FOREST_LENGTH_V = 0.90 / 2 * MAX_FOREST_LENGTH_V;
-        MAX_PIXEL_LENGTH_V = config.getDouble("MaximumMeanPixelSize", 120.0);
+        MAX_PIXEL_LENGTH_V = config.getDouble("MaximumMeanPixelSize");
 
         double temp_chisq = config.getDouble("ChiSqConvergence");
         if (temp_chisq > 0)
             CHISQ_CONVERGENCE_EPS = temp_chisq;
 
         // Continuum marginalization order. Pass <=0 to turn off
-        CONT_LOGLAM_MARG_ORDER = config.getInteger(
-            "ContinuumLogLambdaMargOrder", 1);
-        CONT_LAM_MARG_ORDER = config.getInteger(
-            "ContinuumLambdaMargOrder", 0);
+        CONT_LOGLAM_MARG_ORDER = config.getInteger("ContinuumLogLambdaMargOrder");
+        CONT_LAM_MARG_ORDER = config.getInteger("ContinuumLambdaMargOrder");
 
         // char tmp_ps_fname[320];
         // sprintf(tmp_ps_fname, "%s/tmppsfileXXXXXX", TMP_FOLDER);
         // TODO: Test access here
+        PERFORM_TIMINGS_RUN = config.getInteger("PerformTimingsRun") > 0;
 
-        TURN_OFF_SFID = config.getInteger("TurnOffBaseline", -1) > 0;
-        SMOOTH_LOGK_LOGP = config.getInteger("SmoothLnkLnP", 1) > 0;
-        USE_RESOLUTION_MATRIX = config.getInteger("UseResoMatrix", -1) > 0;
-        REDSHIFT_GROWTH_ON = config.getInteger("RedshiftGrowthOn", -1) > 0;
+        TURN_OFF_SFID = config.getInteger("TurnOffBaseline") > 0;
+        SMOOTH_LOGK_LOGP = config.getInteger("SmoothLnkLnP") > 0;
+        USE_RESOLUTION_MATRIX = config.getInteger("UseResoMatrix") > 0;
+        RFWHM_ROUNDING = config.getInteger("RfwhmRoundingFactor", 100);
+        REDSHIFT_GROWTH_ON = config.getInteger("RedshiftGrowthOn") > 0;
+        KDEPENDENT_REDSHIFT_GROWTH = config.getInteger("KdependentRedshiftGrowth") > 0;
+        AUTO_FISHER_DAMPING = config.getInteger("AutoFisherDamping") > 0;
         std::string precomp_fisher_str = config.get("PrecomputedFisher");
         USE_PRECOMPUTED_FISHER = !precomp_fisher_str.empty();
         FAST_BOOTSTRAP = config.getInteger("FastBootstrap") > 0;
         SAVE_BOOTREALIZATIONS = config.getInteger("SaveBootstrapRealizations") > 0;
 
-        if (config.getInteger("InputIsPicca", -1) > 0)
+        if (config.getInteger("InputIsPicca") > 0)
             INPUT_QSO_FILE = qio::Picca;
 
         if (INPUT_QSO_FILE != qio::Picca && USE_RESOLUTION_MATRIX)
@@ -197,14 +200,16 @@ namespace bins
     std::unordered_map<BinningMethod, std::string>
         BINNING_METHOD_TEXT_MAP({
             {TophatBinningMethod, "TopHat"},
-            {TriangleBinningMethod, "Triangular"}
+            {LinearBinningMethod, "Linear"},
+            {TSCBinningMethod, "TSC"}
         });
 
     int NUMBER_OF_K_BANDS, NUMBER_OF_Z_BINS, TOTAL_KZ_BINS, 
-        FISHER_SIZE, NewDegreesOfFreedom, NKLIN, NKLOG;
-    std::vector<double> KBAND_EDGES, KBAND_CENTERS, ZBIN_CENTERS;
+        FISHER_SIZE, NewDegreesOfFreedom, NKLIN, NKLOG, NZ_MINUS_ONE;
+    std::vector<double> KBAND_EDGES, KBAND_CENTERS, ZBIN_CENTERS,
+                        KCENTER_CORRECTIONS;
     double  Z_BIN_WIDTH, Z_LOWER_EDGE, Z_UPPER_EDGE, K0, DKLIN, DKLOG;
-    BinningMethod Z_BINNING_METHOD = TriangleBinningMethod;
+    BinningMethod Z_BINNING_METHOD, K_BINNING_METHOD;
 
     void setUpBins(
             double k0, int nlin, double dklin, int nlog, double dklog,
@@ -224,6 +229,7 @@ namespace bins
 
         KBAND_EDGES.reserve(NUMBER_OF_K_BANDS + 1);
         KBAND_CENTERS.reserve(NUMBER_OF_K_BANDS);
+        KCENTER_CORRECTIONS.assign(NUMBER_OF_K_BANDS, 1.0);
 
         // Linearly spaced bins
         for (int i = 0; i < nlin + 1; i++)
@@ -247,7 +253,7 @@ namespace bins
             ZBIN_CENTERS.push_back(z0 + Z_BIN_WIDTH * zm);
 
         Z_LOWER_EDGE = ZBIN_CENTERS[0] - Z_BIN_WIDTH/2.;
-        Z_UPPER_EDGE = ZBIN_CENTERS[NUMBER_OF_Z_BINS-1] + Z_BIN_WIDTH/2.;
+        Z_UPPER_EDGE = ZBIN_CENTERS[NZ_MINUS_ONE] + Z_BIN_WIDTH/2.;
     }
 
     /* This function reads following keys from config file:
@@ -288,6 +294,7 @@ namespace bins
         Z_0 = config.getDouble("FirstRedshiftBinCenter");
         Z_BIN_WIDTH = config.getDouble("RedshiftBinWidth");
         NUMBER_OF_Z_BINS = config.getInteger("NumberOfRedshiftBins");
+        NZ_MINUS_ONE = NUMBER_OF_Z_BINS - 1;
 
         if (NKLIN > 0 && !(DKLIN > 0))
             throw std::invalid_argument(
@@ -310,17 +317,36 @@ namespace bins
         if (NUMBER_OF_Z_BINS <= 0)
             throw std::invalid_argument("NumberOfRedshiftBins must be > 0.");
 
-        switch (config.getInteger("RedshiftBinningMethod", 1)) {
+        switch (config.getInteger("RedshiftBinningMethod")) {
         case 0:
             Z_BINNING_METHOD = TophatBinningMethod;
             break;
         case 1:
-            Z_BINNING_METHOD = TriangleBinningMethod;
+            Z_BINNING_METHOD = LinearBinningMethod;
+            break;
+        case 2:
+            Z_BINNING_METHOD = TSCBinningMethod;
             break;
         default:
             LOG::LOGGER.STD(
                 "Invalid RedshiftBinningMethod argument. Fallback to 1.\n");
-            Z_BINNING_METHOD = TriangleBinningMethod;
+            Z_BINNING_METHOD = LinearBinningMethod;
+        }
+        
+        switch (config.getInteger("KBinningMethod")) {
+        case 0:
+            K_BINNING_METHOD = TophatBinningMethod;
+            break;
+        case 1:
+            K_BINNING_METHOD = LinearBinningMethod;
+            break;
+        case 2:
+            K_BINNING_METHOD = HanningBinningMethod;
+            break;
+        default:
+            LOG::LOGGER.STD(
+                "Invalid KBinningMethod argument. Fallback to 0.\n");
+            K_BINNING_METHOD = TophatBinningMethod;
         }
 
         // Redshift and wavenumber bins are constructed
@@ -339,6 +365,54 @@ namespace bins
         LOG::LOGGER.STD("FirstRedshiftBinCenter %.3e\n", Z_0);
         LOG::LOGGER.STD("RedshiftBinWidth %.3e\n", Z_BIN_WIDTH);
         LOG::LOGGER.STD("NumberOfRedshiftBins %d\n\n", NUMBER_OF_Z_BINS);
+    }
+
+    void getKBinLoCeHi(int kn, double &klo, double &khi, double &kc)
+    {
+        kc = KBAND_CENTERS[kn];
+
+        if (K_BINNING_METHOD == TophatBinningMethod) {
+            klo = KBAND_EDGES[kn];
+            khi = KBAND_EDGES[kn + 1];
+        }
+        else {
+            if (kn == 0)  klo = KBAND_EDGES[0];
+            else          klo = KBAND_CENTERS[kn - 1];
+
+            if (kn == NUMBER_OF_K_BANDS - 1)
+                khi = KBAND_EDGES[NUMBER_OF_K_BANDS];
+            else
+                khi = KBAND_CENTERS[kn + 1];
+        }
+    }
+
+    double getKBinKernel(double k, int kn, double klo, double khi, double kc)
+    {
+        double kernel = 1.0;
+        if (K_BINNING_METHOD == TophatBinningMethod)
+            return kernel;
+        if (kn == 0 && k <= kc)
+            return kernel;
+        if (kn == NUMBER_OF_K_BANDS - 1 && k >= kc)
+            return kernel;
+
+        double theta = 0.0;
+        if (k < kc)  theta = (k - klo) / (kc - klo);
+        else         theta = (khi - k) / (khi - kc);
+
+        switch (K_BINNING_METHOD) {
+            case LinearBinningMethod:
+                kernel *= theta;
+            case HanningBinningMethod:
+                theta -= 1.0;
+                theta = 0.5 * (1.0 + cos(MY_PI * theta));
+                kernel *= theta;
+                break;
+            default:
+                throw std::invalid_argument(
+                    "Invalid K_BINNING_METHOD in computeTables.");
+        }
+        return kernel;
     }
 
     int findRedshiftBin(double z)
@@ -384,13 +458,13 @@ namespace bins
         }
         else
         {
-            if (zm == NUMBER_OF_Z_BINS - 1) return 1.;
-            else                            return (zm_center + Z_BIN_WIDTH - z) / Z_BIN_WIDTH;
+            if (zm == NZ_MINUS_ONE) return 1.;
+            else                    return (zm_center + Z_BIN_WIDTH - z) / Z_BIN_WIDTH;
         }
     }
 
     // binning functio for zm=0
-    void zBinTriangular1(const double *z, int N, int zm, double *out, int &low, int &up)
+    void zBinLinear1(const double *z, int N, int zm, double *out, int &low, int &up)
     {
         int zmm __attribute__((unused)) = zm;
         double zc = ZBIN_CENTERS[0];
@@ -407,10 +481,10 @@ namespace bins
     }
 
     // binning function for last zm
-    void zBinTriangular2(const double *z, int N, int zm, double *out, int &low, int &up)
+    void zBinLinear2(const double *z, int N, int zm, double *out, int &low, int &up)
     {
         int zmm __attribute__((unused)) = zm;
-        double zc = ZBIN_CENTERS[NUMBER_OF_Z_BINS - 1];
+        double zc = ZBIN_CENTERS[NZ_MINUS_ONE];
 
         low = std::lower_bound(z, z + N, zc - Z_BIN_WIDTH) - z;
         up = std::upper_bound(z, z + N, zc) - z;
@@ -424,7 +498,7 @@ namespace bins
     }
 
     // binning functio for non-boundary zm
-    void zBinTriangular(const double *z, int N, int zm, double *out, int &low, int &up)
+    void zBinLinear(const double *z, int N, int zm, double *out, int &low, int &up)
     {
         double zc = ZBIN_CENTERS[zm];
         low = std::lower_bound(z, z + N, zc - Z_BIN_WIDTH) - z;
@@ -447,6 +521,88 @@ namespace bins
         std::fill(out + up, out + N, 0);
     }
 
+    // single bin absorbs everything
+    void zBinUnity(const double *z, int N, int zm, double *out, int &low, int &up)
+    {
+        int zmm __attribute__((unused)) = zm;
+        const double *zz __attribute__((unused)) = z;
+        std::fill_n(out, N, 1);
+        low = 0;
+        up = N;
+    }
+
+    inline double tsc1(double x) {
+        x = fabs(x);
+        if (x < 0.5)
+            return 0.75 - x * x;
+        if (x < 1.5) {
+            x = 1.5 - x;
+            return 0.5 * x * x;
+        }
+        return 0;
+    }
+
+    // Sum of tsc1 over all bins at or beyond the edge, as a function of the
+    // distance x = (z - z_edge) / W measured towards the inside of the range.
+    // Equals 1 for x < -0.5, so weights sum to 1 where bins do not exist.
+    inline double tscEdge(double x) {
+        if (x < -0.5)
+            return 1.;
+        if (x < 0.5) {
+            x += 0.5;
+            return 1. - 0.5 * x * x;
+        }
+        if (x < 1.5) {
+            x = 1.5 - x;
+            return 0.5 * x * x;
+        }
+        return 0;
+    }
+
+    // binning function for zm=0, absorbs weights of bins below
+    void zBinTSC1(const double *z, int N, int zm, double *out, int &low, int &up)
+    {
+        int zmm __attribute__((unused)) = zm;
+        double zc = ZBIN_CENTERS[0];
+
+        low = std::lower_bound(z, z + N, zc - 0.5 * Z_BIN_WIDTH) - z;
+        up = std::upper_bound(z, z + N, zc + 1.5 * Z_BIN_WIDTH) - z;
+
+        std::fill(out, out + low, 1);
+        #pragma omp simd
+        for (int i = low; i < up; ++i)
+            out[i] = tscEdge((z[i] - zc) / Z_BIN_WIDTH);
+        low = 0;
+    }
+
+    // binning function for last zm, absorbs weights of bins above
+    void zBinTSC2(const double *z, int N, int zm, double *out, int &low, int &up)
+    {
+        int zmm __attribute__((unused)) = zm;
+        double zc = ZBIN_CENTERS[NZ_MINUS_ONE];
+
+        low = std::lower_bound(z, z + N, zc - 1.5 * Z_BIN_WIDTH) - z;
+        up = std::upper_bound(z, z + N, zc + 0.5 * Z_BIN_WIDTH) - z;
+
+        #pragma omp simd
+        for (int i = low; i < up; ++i)
+            out[i] = tscEdge((zc - z[i]) / Z_BIN_WIDTH);
+        std::fill(out + up, out + N, 1);
+        up = N;
+    }
+
+    void zBinTSC(const double *z, int N, int zm, double *out, int &low, int &up)
+    {
+        double zc = ZBIN_CENTERS[zm];
+        low = std::lower_bound(z, z + N, zc - 1.5 * Z_BIN_WIDTH) - z;
+        up = std::upper_bound(z, z + N, zc + 1.5 * Z_BIN_WIDTH) - z;
+
+        // std::fill_n(out, N, 0);
+        #pragma omp simd
+        for (int i = low; i < up; ++i)
+            out[i] = tsc1((z[i] - zc) / Z_BIN_WIDTH);
+    }
+
     void (*redshiftBinningFunction)(
         const double *z, int N, int zm, double *out, int &low, int &up
     ) = &zBinTopHat;
@@ -457,15 +613,25 @@ namespace bins
         case TophatBinningMethod:
             redshiftBinningFunction = &zBinTopHat;
             break;
-        case TriangleBinningMethod:
+        case LinearBinningMethod:
             if (NUMBER_OF_Z_BINS == 1)
-                redshiftBinningFunction = &zBinTopHat;
+                redshiftBinningFunction = &zBinUnity;
             else if (zm == 0)
-                redshiftBinningFunction = &zBinTriangular1;
-            else if (zm == NUMBER_OF_Z_BINS - 1)
-                redshiftBinningFunction = &zBinTriangular2;
+                redshiftBinningFunction = &zBinLinear1;
+            else if (zm == NZ_MINUS_ONE)
+                redshiftBinningFunction = &zBinLinear2;
             else
-                redshiftBinningFunction = &zBinTriangular;
+                redshiftBinningFunction = &zBinLinear;
+            break;
+        case TSCBinningMethod:
+            if (NUMBER_OF_Z_BINS == 1)
+                redshiftBinningFunction = &zBinUnity;
+            else if (zm == 0)
+                redshiftBinningFunction = &zBinTSC1;
+            else if (zm == NZ_MINUS_ONE)
+                redshiftBinningFunction = &zBinTSC2;
+            else
+                redshiftBinningFunction = &zBinTSC;
             break;
         }
     }
@@ -480,6 +646,9 @@ namespace mytime
 
     double   time_spent_on_q_interp = 0, time_spent_on_q_copy = 0;
     long     number_of_times_called_setq = 0, number_of_times_called_setsfid = 0;
+
+    std::vector<double> scalingCoefficients = {0.30086, 0.491204, -0.050832, 0.063697};
+    std::vector<double> one_chunk_times, one_chunk_coefficients;
 
     void printfTimeSpentDetails()
     {
@@ -505,6 +674,26 @@ namespace mytime
     {
         LOG::LOGGER.TIME("| %2s | %9s | %9s | %9s | %9s | %9s | %9s | %9s | %9s | %9s | %9s | %9s | %9s |\n", 
         "i", "T_i", "T_tot", "T_Cinv", "T_Finv", "T_Sfid", "N_Sfid", "T_Q", "N_Q", "T_Qmod", "T_F", "DChi2", "DMean");
+    }
+
+    void getScalingCoefficients(double Nq, double Nd, double p[4])
+    {
+        double Nd1 = Nd / 200.0, Nd2 = Nd1 * Nd1, Nd3 = Nd1 * Nd2;
+        double Nk = Nq / 100.0;
+        p[0] = Nk * Nd3;
+        p[1] = Nk * Nk * Nd2;
+        p[2] = Nk * Nd2;
+        p[3] = 1.0;
+    }
+
+    double timeScalingFunction(int Nd, int Nq)
+    {
+        double p[4];
+        getScalingCoefficients(Nq, Nd, p);
+        return scalingCoefficients[0] * p[0]
+               + scalingCoefficients[1] * p[1]
+               + scalingCoefficients[2] * p[2]
+               + scalingCoefficients[3] * p[3];
     }
 }
 
