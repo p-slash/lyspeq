@@ -56,6 +56,46 @@ static double legendre(int l, double x) {
     }
 }
 
+// template <int Exp>
+// constexpr double fast_pow(double base) {
+//     if constexpr (Exp < 0) {
+//         return 1.0 / fast_pow<-Exp>(base);
+//     } else if constexpr (Exp == 0) {
+//         return 1.0;
+//     } else if constexpr (Exp == 1) {
+//         return base;
+//     } else if constexpr (Exp == 2) {
+//         return base * base;
+//     } else {
+//         double half = fast_pow<Exp / 2>(base);
+//         if constexpr (Exp % 2 == 0) {
+//             return half * half;
+//         } else {
+//             return half * half * base;
+//         }
+//     }
+// }
+
+static inline
+double fast_pow(double base, int exp) {
+    // Handle negative exponents safely (using unsigned to avoid INT_MIN overflow)
+    unsigned int uexp = static_cast<unsigned int>(exp);
+    if (exp < 0) {
+        base = 1.0 / base;
+        uexp = -uexp;
+    }
+
+    double result = 1.0;
+    while (uexp > 0) {
+        if (uexp & 1) {
+            result *= base;
+        }
+        base *= base;
+        uexp >>= 1;
+    }
+    return result;
+}
+
 // Below functions can be found in https://github.com/romeric/fastapprox
 /*=====================================================================*
  *                   Copyright (C) 2011 Paul Mineiro                   *
