@@ -857,7 +857,7 @@ public:
     }
 
     void multPpDerivative(
-            const PpDerivativeCache *pp_deriv_cache
+            const PpDerivativeCache *pp_deriv_cache, double *outbins
     ) {
         double *ccov = GL_CCOV[myomp::getThreadNum()].get();
 
