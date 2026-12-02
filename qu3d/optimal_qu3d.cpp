@@ -53,7 +53,7 @@ namespace bins {
     std::function<double(int, double)> getBinWeight;
     std::unique_ptr<PpDerivativeCache> pp_derivative_cache;
     inline double knpower(double k) {
-        return N_KNPELL == 0 ? 1.0 : std::pow(k, N_KNPELL);
+        return N_KNPELL == 0 ? 1.0 : fast_pow(k, N_KNPELL);
     }
 
     // The following binning functions assume you have checked for boundary!

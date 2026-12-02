@@ -19,6 +19,8 @@ class PpDerivativeCache {
     constexpr static int NX = 10000;
     constexpr static double DX = (X_MAX - X_MIN) / (NX - 1.0);
 
+    // Citation https://arxiv.org/pdf/1703.06428
+    // Bloomfield, Face, Moss (2017)
     // X_n = int x^n sin(x) dx, Y_n = int x^n cos(x) dx. For n < -1, integrate
     // by parts upward in n until reaching the Si/Ci base cases at n = -1.
     static double X_n(int n, double x) {
@@ -75,7 +77,7 @@ public:
         if (x1 < X_MIN || x2 > X_MAX)
             throw std::out_of_range("PpDerivativeCache::evaluate: x out of range");
         double y2 = _spls[ell]->evaluate(x2), y1 = _spls[ell]->evaluate(x1);
-        return legendre(2 * ell, mu) * (y2 - y1) / pow(r, _n + 1);
+        return legendre(2 * ell, mu) * (y2 - y1) / fast_pow(r, _n + 1);
     }
 };
 

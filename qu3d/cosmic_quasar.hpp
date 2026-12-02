@@ -665,7 +665,7 @@ public:
         std::copy_n(isig, N, uvecs[0].get());  // Zeroth order
         for (int a = 1; a < nvecs; ++a)
             for (int i = 0; i < N; ++i)
-                uvecs[a][i] = isig[i] * pow(log(qFile->wave()[i]), a);
+                uvecs[a][i] = isig[i] * fast_pow(log(qFile->wave()[i]), a);
 
         for (int a = 0; a < nvecs; ++a)
             mxhelp::normalize_vector(N, uvecs[a].get());
@@ -843,7 +843,7 @@ public:
         double cos_sep = vec.cos_angle(q->vec);
         // evaluate(int ell, double r, double mu, double k1, double k2)
         for (int i = 0; i < N; ++i) {
-            double a = chi[i] * chi[i], b= 2.0 * chi[i] * cos_sep;
+            double a = chi[i] * chi[i], b = 2.0 * chi[i] * cos_sep;
             for (int j = 0; j < M; ++j) {
                 double r = sqrt(a + (q->chi[j] - b) * q->chi[j]);
                 ccov[j + i * M] = pp_deriv_cache->evaluate(
