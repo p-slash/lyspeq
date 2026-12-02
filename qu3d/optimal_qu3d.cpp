@@ -598,6 +598,19 @@ void Qu3DEstimator::_findNeighbors() {
         mean_num_neighbors += qso->neighbors.size();
     }
 
+    // Now half the neighbors
+    mean_num_neighbors = 0;
+    if (true) {
+        for (auto &qso : quasars) {
+            CosmicQuasar* qso_ptr = qso.get();
+            std::erase_if(
+                qso->neighbors, [&qso_ptr](const CosmicQuasar* const &q) {
+                    return qso_ptr->qFile->id < q->qFile->id;
+            });
+            mean_num_neighbors += qso->neighbors.size();
+        }
+    }
+
     mean_num_neighbors /= quasars.size();
     t2 = mytime::timer.getTime();
     LOG::LOGGER.STD(

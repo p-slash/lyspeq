@@ -573,7 +573,7 @@ public:
             double radius2, double radial,
             float ratio=0.1, double sep_arcsec=20.0,
             float dist_Mpch=40.0, bool remove_low_overlap=false,
-            bool remove_identicals=false, bool one_half_neighbors=true
+            bool remove_identicals=false
     ) {
         /* Removes neighbors with low overlap and self. Also removes neighbors
         that are suspected be identical. Correct way to tackle identical
@@ -593,14 +593,6 @@ public:
             };
 
             std::erase_if(neighbors, isSameQuasar);
-        }
-
-        if (one_half_neighbors) {
-            auto haveSmallerTargetId = [this](const CosmicQuasar* const &q) {
-                return this->qFile->id < q->qFile->id;
-            };
-
-            std::erase_if(neighbors, haveSmallerTargetId);
         }
 
         auto lowOverlap =
