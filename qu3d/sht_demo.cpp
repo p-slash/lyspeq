@@ -9,7 +9,7 @@
 
 /* This is a simple demo program that you can run:
 
-$ g++ sht_demo.cpp sht.c -lm -o sht_demo.xx
+$ g++ -std=c++17 ../qu3d/sht_demo.cpp ../qu3d/sht.c -lm -o sht_demo.xx
 $ ./sht_demo.xx
 
 */

@@ -7,7 +7,7 @@
 
 /* This is a simple demo program that you can run:
 
-$ gcc sht_demo.c sht.c -lm -o sht_demo.x
+$ gcc ../qu3d/sht_demo.c ../qu3d/sht.c -lm -o sht_demo.x
 $ ./sht_demo.x
 
 Comments are in the print statements.
