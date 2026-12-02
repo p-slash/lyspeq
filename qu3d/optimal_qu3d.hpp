@@ -201,6 +201,9 @@ public:
     /* Multiply each quasar's *in pointer and save to *out pointer.
        (I + N^-1/2 S N^-1/2) z = out */
     void multiplyCovVector(bool mesh_enabled=true);
+    void multiplyDerivVectorsMesh(
+        double *lout, const RealField3D *other=nullptr
+    );
     void multiplyDerivVectors(
         double *o1, double *o2,
         double *lout=nullptr, const RealField3D *other=nullptr

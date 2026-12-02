@@ -1499,20 +1499,15 @@ void Qu3DEstimator::multDerivMatrixVec(int i) {
 }
 
 
-void Qu3DEstimator::multiplyDerivVectors(
-        double *o1, double *o2, double *lout, const RealField3D *other
+void Qu3DEstimator::multiplyDerivVectorsMesh(
+       double *lout, const RealField3D *other
 ) {
-    /* Adds current results into o1 (+=). If o2 is nullptr, the operations is
-       directly performed on o1. Otherwise, current results first saved into
-       a local array, then o1 += lout, and o2 += lout * lout.
-
-       If you pass lout != nullptr, current results are saved into this array.
-    */
+    // Assumes lout is filled with zeros.
     static size_t
     mesh_kz_max = std::min(
         size_t(ceil(KMAX_EDGE / mesh.k_fund[2])), mesh.ngrid_kz),
     mesh_kz_min = ceil(specifics::MIN_KZ / mesh.k_fund[2]);
-    static auto _lout = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
+
     static auto _spectroWindow2 = [this]() {
         auto ptr = std::make_unique<double[]>(mesh.ngrid_kz);
         for (size_t i = 0; i < mesh.ngrid_kz; ++i) {
@@ -1521,16 +1516,9 @@ void Qu3DEstimator::multiplyDerivVectors(
         return ptr;
     }();
 
-    double dt = mytime::timer.getTime();
-
     /* Evolve with Z, save C^-1 . v (in) into mesh  & FFT */
     reverseInterpolateZ(mesh);
     mesh.rawFftX2K();
-
-    if (lout == nullptr)
-        lout = (o2 == nullptr) ? o1 : _lout.get();
-
-    std::fill_n(lout, bins::NUMBER_OF_P_BANDS, 0);
 
     std::function<double(size_t, size_t)> my_norm = RealField3D::getNormFunc(
         &mesh, other, predeconvolve_cic_window);
@@ -1565,6 +1553,26 @@ void Qu3DEstimator::multiplyDerivVectors(
 
     if (!interps1d_deriv_bd.empty())
         subtractDerivBD(lout);
+}
+
+void Qu3DEstimator::multiplyDerivVectors(
+        double *o1, double *o2, double *lout, const RealField3D *other
+) {
+    /* Adds current results into o1 (+=). If o2 is nullptr, the operations is
+       directly performed on o1. Otherwise, current results first saved into
+       a local array, then o1 += lout, and o2 += lout * lout.
+
+       If you pass lout != nullptr, current results are saved into this array.
+    */
+    static auto _lout = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
+    if (lout == nullptr)
+        lout = (o2 == nullptr) ? o1 : _lout.get();
+
+    std::fill_n(lout, bins::NUMBER_OF_P_BANDS, 0);
+
+    double dt = mytime::timer.getTime();
+
+    multiplyDerivVectorsMesh(lout, other);
 
     if (o2 != nullptr) {
         for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i) {
