@@ -840,7 +840,7 @@ public:
         int M = q->N;
 
         #ifdef USE_SPHERICAL_DIST
-        double cos_sep = vec.cos_angle(q->vec), leg = legendre(2 * ell, mu);
+        double cos_sep = vec.cos_angle(q->vec), leg = legendre(2 * ell, cos_sep);
 
         for (int i = 0; i < N; ++i) {
             double a = chi[i] * chi[i], b = 2.0 * chi[i] * cos_sep;
