@@ -13,12 +13,8 @@
 #include "mathtools/discrete_interpolation.hpp"
 #include "mathtools/mathutils.hpp"
 
+/* Supports only tophat */
 class PpDerivativeCache {
-    /* Supports only tophat */
-    constexpr static double X_MIN = 1e-6, X_MAX = 1e3;
-    constexpr static int NX = 10000;
-    constexpr static double DX = (X_MAX - X_MIN) / (NX - 1.0);
-
     // Citation https://arxiv.org/pdf/1703.06428
     // Bloomfield, Face, Moss (2017)
     // X_n = int x^n sin(x) dx, Y_n = int x^n cos(x) dx. For n < -1, integrate
@@ -40,6 +36,10 @@ class PpDerivativeCache {
 
     std::vector<std::unique_ptr<DiscreteCubicInterpolation1D>> _spls;
 public:
+    constexpr static double X_MIN = 1e-6, X_MAX = 1e3;
+    constexpr static int NX = 10000;
+    constexpr static double DX = (X_MAX - X_MIN) / (NX - 1.0);
+
     static double indefinite_integral_xn_jl(int ell, int n, double x) {
         // Integral x^n * j_l(x) dx
         if (ell == 0)
