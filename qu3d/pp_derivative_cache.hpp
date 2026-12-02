@@ -72,12 +72,12 @@ public:
             throw std::out_of_range("PpDerivativeCache::get: ell out of range");
         return _spls[ell].get();
     }
-    double evaluate(int ell, double r, double mu, double k1, double k2) const {
+    double evaluate(int ell, double r, double k1, double k2) const {
         double x2 = k2 * r, x1 = k1 * r;
         if (x1 < X_MIN || x2 > X_MAX)
             throw std::out_of_range("PpDerivativeCache::evaluate: x out of range");
         double y2 = _spls[ell]->evaluate(x2), y1 = _spls[ell]->evaluate(x1);
-        return legendre(2 * ell, mu) * (y2 - y1) / fast_pow(r, _n + 1);
+        return (y2 - y1) / fast_pow(r, _n + 1);
     }
 };
 

@@ -836,18 +836,18 @@ public:
             const CosmicQuasar *q, const PpDerivativeCache *pp_deriv_cache,
             int ell, int ik, double *ccov
     ) const {
-        int M = q->N;
         static const double *kedges = pp_deriv_cache->kedges;
+        int M = q->N;
 
         #ifdef USE_SPHERICAL_DIST
-        double cos_sep = vec.cos_angle(q->vec);
-        // evaluate(int ell, double r, double mu, double k1, double k2)
+        double cos_sep = vec.cos_angle(q->vec), leg = legendre(2 * ell, mu);
+
         for (int i = 0; i < N; ++i) {
             double a = chi[i] * chi[i], b = 2.0 * chi[i] * cos_sep;
             for (int j = 0; j < M; ++j) {
                 double r = sqrt(a + (q->chi[j] - b) * q->chi[j]);
-                ccov[j + i * M] = pp_deriv_cache->evaluate(
-                    ell, r, cos_sep, kedges[ik], kedges[ik + 1]);
+                ccov[j + i * M] = leg * pp_deriv_cache->evaluate(
+                    ell, r, kedges[ik], kedges[ik + 1]);
             }
         }
         #else
@@ -864,15 +864,20 @@ public:
         static const int Nk = pp_deriv_cache->Nk;
 
         /* Multiply others */
-        for (const CosmicQuasar* q : neighbors) {
-            for (int i = 0; i < Ntotal; ++i) {
-                int imu = i / Nk, ik = i % Nk;
+        for (int i = 0; i < Ntotal; ++i) {
+            int imu = i / Nk, ik = i % Nk;
+            std::fill_n(out, N, 0.0);
+            for (const CosmicQuasar* q : neighbors) {
                 setCrossDerivative(q, pp_deriv_cache, imu, ik, ccov);
                 int M = q->N;
                 cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
-                            ccov, M, q->in, 1, 0, out, 1);
-                outbins[i] += cblas_ddot(N, out, 1, in, 1);
+                            ccov, M, q->in, 1, 1.0, out, 1);
             }
+            double sum = 0;
+            #pragma omp simd reduction(+:sum)
+            for (int j = 0; j < N; ++j)
+                sum += out[j] * in[j];
+            outbins[i] = sum;
         }
     }
 
