@@ -15,7 +15,7 @@
 
 class PpDerivativeCache {
     /* Supports only tophat */
-    constexpr static double X_MIN = 0, X_MAX = 1e3;
+    constexpr static double X_MIN = 1e-6, X_MAX = 1e3;
     constexpr static int NX = 10000;
     constexpr static double DX = (X_MAX - X_MIN) / (NX - 1.0);
 
