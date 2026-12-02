@@ -19,6 +19,7 @@
 
 #include "qu3d/cosmology_3d.hpp"
 #include "qu3d/contmarg_file.hpp"
+#include "qu3d/pp_derivative_cache.hpp"
 
 // The shift of RA to have continous regions in the sky (for eBOSS: 1.0)
 constexpr double ra_shift = 0.0;
@@ -828,6 +829,49 @@ public:
 
             cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
                         ccov, M, q->in_isig, 1, 1.0, out, 1);
+        }
+    }
+
+    void setCrossDerivative(
+            const CosmicQuasar *q, const PpDerivativeCache *pp_deriv_cache,
+            int ell, int ik, double *ccov
+    ) const {
+        int M = q->N;
+        const double *kedges = pp_deriv_cache->kedges;
+
+        #ifdef USE_SPHERICAL_DIST
+        double cos_sep = vec.cos_angle(q->vec);
+        // evaluate(int ell, double r, double mu, double k1, double k2)
+        for (int i = 0; i < N; ++i) {
+            double a = chi[i] * chi[i], b= 2.0 * chi[i] * cos_sep;
+            for (int j = 0; j < M; ++j) {
+                double r = sqrt(a + (q->chi[j] - b) * q->chi[j]);
+                ccov[j + i * M] = pp_deriv_cache->evaluate(
+                    ell, r, cos_sep, kedges[ik], kedges[ik + 1]);
+            }
+        }
+        #else
+        throw std::runtime_error(
+            "CosmicQuasar::setCrossDerivative: Equirectangular projection not implemented yet.");
+        #endif
+    }
+
+    void multPpDerivative(
+            const PpDerivativeCache *pp_deriv_cache
+    ) {
+        double *ccov = GL_CCOV[myomp::getThreadNum()].get();
+
+        /* Multiply others */
+        for (const CosmicQuasar* q : neighbors) {
+            for (int i = 0; i < pp_deriv_cache->Ntotal; ++i) {
+                int imu = i / bins::NUMBER_OF_K_BANDS,
+                    ik = i % bins::NUMBER_OF_K_BANDS;
+                setCrossDerivative(q, pp_deriv_cache, imu, ik, ccov);
+                int M = q->N;
+                cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
+                            ccov, M, q->in_isig, 1, 0, out, 1);
+                outbins[i] += cblas_ddot(N, out, 1, in_isig, 1);
+            }
         }
     }
 
