@@ -4,12 +4,14 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 #include "gsl/gsl_sf_bessel.h"
 #include "gsl/gsl_sf_expint.h"
 
 #include "mathtools/discrete_interpolation.hpp"
+#include "mathtools/mathutils.hpp"
 
 class PpDerivativeCache {
     /* Supports only tophat */
@@ -28,6 +30,8 @@ class PpDerivativeCache {
         return pow(x, n) * sin(x) - n * X_n(n - 1, x);
     }
 
+    std::vector<std::unique_ptr<DiscreteCubicInterpolation1D>> _spls;
+public:
     static double indefinite_integral_xn_jl(int ell, int n, double x) {
         // Integral x^n * j_l(x) dx
         if (ell == 0)
@@ -36,8 +40,6 @@ class PpDerivativeCache {
             - pow(x, n) * gsl_sf_bessel_jl(ell - 1, x);
     }
 
-    std::vector<std::unique_ptr<DiscreteCubicInterpolation1D>> _spls;
-public:
     int Nell, _n, Nk, Ntotal;
     const double *kedges;
 
