@@ -573,7 +573,7 @@ public:
             double radius2, double radial,
             float ratio=0.1, double sep_arcsec=20.0,
             float dist_Mpch=40.0, bool remove_low_overlap=false,
-            bool remove_identicals=false
+            bool remove_identicals=false, bool one_half_neighbors=true
     ) {
         /* Removes neighbors with low overlap and self. Also removes neighbors
         that are suspected be identical. Correct way to tackle identical
@@ -593,6 +593,14 @@ public:
             };
 
             std::erase_if(neighbors, isSameQuasar);
+        }
+
+        if (one_half_neighbors) {
+            auto haveSmallerTargetId = [this](const CosmicQuasar* const &q) {
+                return this->qFile->id < q->qFile->id;
+            };
+
+            std::erase_if(neighbors, haveSmallerTargetId);
         }
 
         auto lowOverlap =
@@ -811,7 +819,7 @@ public:
             setCrossCov(q, p3d_model, radial, ccov);
             int M = q->N;
 
-            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
+            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
                         ccov, M, q->in_isig, 1, 1.0, out, 1);
         }
     }
@@ -827,7 +835,7 @@ public:
             setCrossCov(q, p3d_model, radial, ccov);
             int M = q->N;
 
-            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
+            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
                         ccov, M, q->in_isig, 1, 1.0, out, 1);
         }
     }
@@ -869,7 +877,7 @@ public:
                 int imu = i / Nk, ik = i % Nk;
                 setCrossDerivative(q, pp_deriv_cache, imu, ik, ccov);
                 int M = q->N;
-                cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
+                cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
                             ccov, M, q->in, 1, 0, out, 1);
                 outbins[i] += cblas_ddot(N, out, 1, in, 1);
             }
