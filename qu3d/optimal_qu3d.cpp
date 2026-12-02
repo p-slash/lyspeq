@@ -48,9 +48,10 @@ constexpr bool INPLACE_FFT = true;
 namespace bins {
     int NUMBER_OF_MULTIPOLES = 0, NUMBER_OF_P_BANDS = 0, N_KNPELL = 0;
     double DK_BIN = 0;
-    bool BINNING_IS_TOPHAT = true;
+    bool BINNING_IS_TOPHAT = true, USE_PAIR_PAIR_DERIVATIVES = false;
     std::function<void(double, double, double, double*)> pellBinningFunction;
     std::function<double(int, double)> getBinWeight;
+    std::unique_ptr<PpDerivativeCache> pp_derivative_cache;
     inline double knpower(double k) {
         return N_KNPELL == 0 ? 1.0 : std::pow(k, N_KNPELL);
     }
@@ -122,6 +123,15 @@ namespace bins {
         else {
             pellBinningFunction = _triangular_binning;
             getBinWeight = _triangular_binweight;
+        }
+        if (USE_PAIR_PAIR_DERIVATIVES) {
+            if (!BINNING_IS_TOPHAT)
+                throw std::runtime_error(
+                    "Pair-pair derivatives are only implemented for tophat binning.");
+            LOG::LOGGER.STD("Caching pair-pair derivatives for %d multipoles and %d k-bands.\n",
+                            NUMBER_OF_MULTIPOLES, NUMBER_OF_K_BANDS);
+            pp_derivative_cache = std::make_unique<PpDerivativeCache>(
+                NUMBER_OF_MULTIPOLES, N_KNPELL, NUMBER_OF_K_BANDS, KBAND_EDGES.data());
         }
     }
 
@@ -845,6 +855,7 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     shrink_factor_for_sqrt = config.getDouble("ShrinkFactorForSqrt");
     CONT_MARG_ENABLED = specifics::CONT_LOGLAM_MARG_ORDER > -1;
     KEEP_MATRICES_IN_MEMORY = config.getInteger("KeepMatricesInMemory") > 0;
+    bins::USE_PAIR_PAIR_DERIVATIVES = config.getInteger("UsePairPairDerivatives") > 0;
     bins::setBinningFunctions(
         config.getInteger("PowerSpectrumBinningMethod"),
         config.getInteger("EstimateKtoNPower"));
