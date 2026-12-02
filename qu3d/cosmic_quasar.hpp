@@ -837,7 +837,7 @@ public:
             int ell, int ik, double *ccov
     ) const {
         int M = q->N;
-        const double *kedges = pp_deriv_cache->kedges;
+        static const double *kedges = pp_deriv_cache->kedges;
 
         #ifdef USE_SPHERICAL_DIST
         double cos_sep = vec.cos_angle(q->vec);
@@ -860,17 +860,18 @@ public:
             const PpDerivativeCache *pp_deriv_cache, double *outbins
     ) {
         double *ccov = GL_CCOV[myomp::getThreadNum()].get();
+        static const int Ntotal = pp_deriv_cache->Ntotal;
+        static const int Nk = pp_deriv_cache->Nk;
 
         /* Multiply others */
         for (const CosmicQuasar* q : neighbors) {
-            for (int i = 0; i < pp_deriv_cache->Ntotal; ++i) {
-                int imu = i / bins::NUMBER_OF_K_BANDS,
-                    ik = i % bins::NUMBER_OF_K_BANDS;
+            for (int i = 0; i < Ntotal; ++i) {
+                int imu = i / Nk, ik = i % Nk;
                 setCrossDerivative(q, pp_deriv_cache, imu, ik, ccov);
                 int M = q->N;
                 cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
-                            ccov, M, q->in_isig, 1, 0, out, 1);
-                outbins[i] += cblas_ddot(N, out, 1, in_isig, 1);
+                            ccov, M, q->in, 1, 0, out, 1);
+                outbins[i] += cblas_ddot(N, out, 1, in, 1);
             }
         }
     }
