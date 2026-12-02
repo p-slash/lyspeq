@@ -27,15 +27,15 @@ class PpDerivativeCache {
         if (n == 0)  return -cos(x);
         if (n == -1) return gsl_sf_Si(x);
         if (n < -1)
-            return (pow(x, n + 1) * sin(x) - Y_n(n + 1, x)) / (n + 1);
-        return n * Y_n(n - 1, x) - pow(x, n) * cos(x);
+            return (fast_pow(x, n + 1) * sin(x) - Y_n(n + 1, x)) / (n + 1);
+        return n * Y_n(n - 1, x) - fast_pow(x, n) * cos(x);
     }
     static double Y_n(int n, double x) {
         if (n == 0)  return sin(x);
         if (n == -1) return gsl_sf_Ci(x);
         if (n < -1)
-            return (pow(x, n + 1) * cos(x) + X_n(n + 1, x)) / (n + 1);
-        return pow(x, n) * sin(x) - n * X_n(n - 1, x);
+            return (fast_pow(x, n + 1) * cos(x) + X_n(n + 1, x)) / (n + 1);
+        return fast_pow(x, n) * sin(x) - n * X_n(n - 1, x);
     }
 
     std::vector<std::unique_ptr<DiscreteCubicInterpolation1D>> _spls;
@@ -45,7 +45,7 @@ public:
         if (ell == 0)
             return X_n(n - 1, x);
         return (ell + n - 1) * indefinite_integral_xn_jl(ell - 1, n - 1, x)
-            - pow(x, n) * gsl_sf_bessel_jl(ell - 1, x);
+            - fast_pow(x, n) * gsl_sf_bessel_jl(ell - 1, x);
     }
 
     int Nell, _n, Nk, Ntotal;
@@ -63,6 +63,8 @@ public:
         for (int li = 0; li < Nell; ++li) {
             for (int i = 0; i < NX; ++i)
                 yarr[i] = PpDerivativeCache::indefinite_integral_xn_jl(li * 2, _n, xarr[i]);
+            if (std::any_of(yarr.get(), yarr.get() + NX, [](double x) {return std::isnan(x);}))
+                throw std::runtime_error("NAN in PpDerivativeCache::indefinite_integral_xn_jl");
             _spls.push_back(std::make_unique<DiscreteCubicInterpolation1D>(
                 X_MIN, DX, NX, yarr.get()));
         }

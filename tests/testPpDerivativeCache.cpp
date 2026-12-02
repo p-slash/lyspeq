@@ -42,7 +42,11 @@ int main() {
     gsl_set_error_handler_off();
     int nfails = 0;
 
-    const double intervals[][2] = {{0.5, 3.0}, {1.0, 10.0}, {2.5, 20.0}};
+    const double intervals[][2] = {
+        {0., 3.0}, {1.0, 10.0}, {2.5, 20.0},
+        {5.0, 50.0}, {10.0, 100.0}, {20.0, 200.0},
+        {50.0, 500.0}, {100.0, 1000.0}
+    };
 
     for (int ell = 0; ell <= 6; ell += 2)
         for (int n = -3; n <= ell + 4; ++n)
