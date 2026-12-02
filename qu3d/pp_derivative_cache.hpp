@@ -19,14 +19,20 @@ class PpDerivativeCache {
     constexpr static int NX = 10000;
     constexpr static double DX = (X_MAX - X_MIN) / (NX - 1.0);
 
+    // X_n = int x^n sin(x) dx, Y_n = int x^n cos(x) dx. For n < -1, integrate
+    // by parts upward in n until reaching the Si/Ci base cases at n = -1.
     static double X_n(int n, double x) {
         if (n == 0)  return -cos(x);
         if (n == -1) return gsl_sf_Si(x);
+        if (n < -1)
+            return (pow(x, n + 1) * sin(x) - Y_n(n + 1, x)) / (n + 1);
         return n * Y_n(n - 1, x) - pow(x, n) * cos(x);
     }
     static double Y_n(int n, double x) {
         if (n == 0)  return sin(x);
-        if (n == -1) return -gsl_sf_Ci(x);
+        if (n == -1) return gsl_sf_Ci(x);
+        if (n < -1)
+            return (pow(x, n + 1) * cos(x) + X_n(n + 1, x)) / (n + 1);
         return pow(x, n) * sin(x) - n * X_n(n - 1, x);
     }
 
