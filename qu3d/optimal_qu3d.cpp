@@ -1516,8 +1516,8 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
         return ptr;
     }();
 
-    /* Evolve with Z, save C^-1 . v (in) into mesh  & FFT */
-    reverseInterpolateZ(mesh);
+    /* save C^-1 . v (in) into mesh  & FFT */
+    reverseInterpolate(mesh);
     mesh.rawFftX2K();
 
     std::function<double(size_t, size_t)> my_norm = RealField3D::getNormFunc(
@@ -1563,6 +1563,7 @@ void Qu3DEstimator::multiplyDerivVectors(
        a local array, then o1 += lout, and o2 += lout * lout.
 
        If you pass lout != nullptr, current results are saved into this array.
+       !!!Changes qso->in in-place!
     */
     static auto _lout = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     if (lout == nullptr)
@@ -1572,7 +1573,20 @@ void Qu3DEstimator::multiplyDerivVectors(
 
     double dt = mytime::timer.getTime();
 
-    multiplyDerivVectorsMesh(lout, other);
+    // Evolve with Z
+    #pragma omp parallel for schedule(dynamic, 4)
+    for (auto &qso : quasars) {
+        for (int i = 0; i < qso->N; ++i)
+            qso->in[i] *= qso->growth[i];
+    }
+
+    if (bins::USE_PAIR_PAIR_DERIVATIVES) {
+        #pragma omp parallel for schedule(dynamic, 4)
+        for (auto &qso : quasars)
+            qso->multPpDerivative(bins::pp_derivative_cache.get(), lout);
+    } else {
+        multiplyDerivVectorsMesh(lout, other);
+    }
 
     if (o2 != nullptr) {
         for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i) {
