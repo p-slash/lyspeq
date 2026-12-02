@@ -131,7 +131,7 @@ namespace bins {
             LOG::LOGGER.STD("Caching pair-pair derivatives for %d multipoles and %d k-bands.\n",
                             NUMBER_OF_MULTIPOLES, NUMBER_OF_K_BANDS);
             pp_derivative_cache = std::make_unique<PpDerivativeCache>(
-                NUMBER_OF_MULTIPOLES, N_KNPELL, NUMBER_OF_K_BANDS, KBAND_EDGES.data());
+                NUMBER_OF_MULTIPOLES, 2 - N_KNPELL, NUMBER_OF_K_BANDS, KBAND_EDGES.data());
         }
     }
 
