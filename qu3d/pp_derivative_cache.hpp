@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "gsl/gsl_sf_bessel.h"
+#include "gsl/gsl_sf_expint.h"
 
 #include "mathtools/discrete_interpolation.hpp"
 
@@ -18,10 +19,12 @@ class PpDerivativeCache {
 
     static double X_n(int n, double x) {
         if (n == 0)  return -cos(x);
+        if (n == -1) return gsl_sf_Si(x);
         return n * Y_n(n - 1, x) - pow(x, n) * cos(x);
     }
     static double Y_n(int n, double x) {
         if (n == 0)  return sin(x);
+        if (n == -1) return -gsl_sf_Ci(x);
         return pow(x, n) * sin(x) - n * X_n(n - 1, x);
     }
 
