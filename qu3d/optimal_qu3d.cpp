@@ -801,8 +801,8 @@ void Qu3DEstimator::_openResultsFile() {
     result_file->write(pfid_grid, bins::NUMBER_OF_P_BANDS, "PFID");
     result_file->flush();
 
-    constexpr int N = 101;
-    auto jlk = std::make_unique<double[]>(N * bins::NUMBER_OF_P_BANDS);
+    constexpr int N = 100;
+    auto jlk = std::make_unique<double[]>(N * bins::NUMBER_OF_P_BANDS + N);
     double dr = radius / N;
     for (int j = 0; j < N; ++j)
         jlk[j] = dr * j;
@@ -811,10 +811,11 @@ void Qu3DEstimator::_openResultsFile() {
             size_t i = ik + bins::NUMBER_OF_K_BANDS * imu;
             for (int j = 0; j < N; ++j)
                 jlk[j + (i + 1) * N] = bins::pp_derivative_cache->evaluate(
-                    imu, j, bins::KBAND_EDGES[ik], bins::KBAND_EDGES[ik + 1]);
+                    imu, jlk[j], bins::KBAND_EDGES[ik], bins::KBAND_EDGES[ik + 1]);
         }
     }
     result_file->write(jlk.get(), N * bins::NUMBER_OF_P_BANDS, "PpDerivCache", N);
+     result_file->flush();
     std::fill_n(k_grid, bins::NUMBER_OF_P_BANDS, 0);
     std::fill_n(pfid_grid, bins::NUMBER_OF_P_BANDS, 0);
 }
