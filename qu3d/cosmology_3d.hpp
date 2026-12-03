@@ -256,10 +256,12 @@ namespace fidcosmo {
         void accumulateDerivative(
                 float r, double mu, double coef, double *acc
         ) const {
-            static const int Nell = interp1d_PellDeriv.size(), Nk = getNk();
+            const int Nell = interp1d_PellDeriv.size(), Nk = getNk();
             const double *kedges = bins::KBAND_EDGES.data();
+
             static auto y = std::make_unique<double[]>(Nk + 1);
             const double pref = coef * apodize(r) / fast_pow(r, _n_deriv + 1);
+
             for (int ell = 0; ell < Nell; ++ell) {
                 const auto *spl = interp1d_PellDeriv[ell].get();
                 for (int m = 0; m <= Nk; ++m)

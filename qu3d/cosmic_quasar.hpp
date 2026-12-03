@@ -831,36 +831,6 @@ public:
         }
     }
 
-    void setCrossDerivative(
-            const CosmicQuasar *q, const fidcosmo::ArinyoP3DModel *p3d_model,
-            int ell, int ik, double *ccov
-    ) const {
-        static const double *kedges = bins::KBAND_EDGES.data();
-        int M = q->N;
-
-        #ifdef USE_SPHERICAL_DIST
-        float cos_sep = vec.cos_angle(q->vec),
-              sin_half2 = std::max(0.0f, (1.0f - cos_sep) / 2.0f),
-              cos_half = sqrtf((1.0f + cos_sep) / 2.0f);
-
-        for (int i = 0; i < N; ++i) {
-            float a = 4.0f * sin_half2 * chi[i];
-            for (int j = 0; j < M; ++j) {
-                float dchi = q->chi[j] - chi[i];
-                float r = sqrtf(dchi * dchi + a * q->chi[j]) + 1e-10f,
-                      rz = fabsf(dchi) * cos_half,
-                      mu = rz / r;
-
-                ccov[j + i * M] = legendre(2 * ell, mu) * p3d_model->evalDerivative(
-                    ell, r, kedges[ik], kedges[ik + 1]);
-            }
-        }
-        #else
-        throw std::runtime_error(
-            "CosmicQuasar::setCrossDerivative: Equirectangular projection not implemented yet.");
-        #endif
-    }
-
     void multPpDerivative(
             const fidcosmo::ArinyoP3DModel *p3d_model, double *outbins
     ) {
