@@ -1605,6 +1605,7 @@ void Qu3DEstimator::multiplyDerivVectors(
     // Evolve with Z
     #pragma omp parallel for schedule(dynamic, 4)
     for (auto &qso : quasars) {
+        #pragma omp simd
         for (int i = 0; i < qso->N; ++i)
             qso->in[i] *= qso->growth[i];
     }
