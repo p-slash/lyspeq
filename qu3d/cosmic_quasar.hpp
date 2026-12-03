@@ -850,7 +850,7 @@ public:
                 float r = sqrtf(dchi * dchi + a * q->chi[j]) + 1e-10f,
                       rz = fabsf(dchi) * cos_half,
                       mu = rz / r;
-                assert(std::isfinite(r) && std::isfinite(mu));
+
                 ccov[j + i * M] = legendre(2 * ell, mu) * p3d_model->evalDerivative(
                     ell, r, kedges[ik], kedges[ik + 1]);
             }

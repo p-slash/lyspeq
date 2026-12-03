@@ -679,7 +679,7 @@ double _integrand_xn_jl(double x, void *vp) {
 
 void ArinyoP3DModel::setupDerivCache(int Nell, int n) {
     constexpr size_t GSL_WORKSPACE_SIZE = 10000;
-    constexpr double EPS_REL = 1e-10, EPS_ABS = 0;
+    constexpr double EPS_REL = 1e-8, EPS_ABS = 1e-14;
     constexpr static double X_MAX = 1e3;
     constexpr static int NX = 10001;
     constexpr static double DX = X_MAX / (NX - 1.0);
@@ -692,20 +692,34 @@ void ArinyoP3DModel::setupDerivCache(int Nell, int n) {
     for (int i = 0; i < NX; ++i)
         xarr[i] = i * DX;
 
-    gsl_integration_workspace *_work_ =
-        gsl_integration_workspace_alloc(GSL_WORKSPACE_SIZE);
-    gsl_function Func;
-    Func.function = &_integrand_xn_jl;
-    double err;
-
     for (int li = 0; li < Nell; ++li) {
-        IntegrandParamsXnJl params{2 * li, n};
-        Func.params = &params;
-        for (int i = 0; i < NX; ++i)
-            gsl_integration_qag(
-                &Func, 0, xarr[i], EPS_ABS, EPS_REL, GSL_WORKSPACE_SIZE, GSL_INTEG_GAUSS61,
-                _work_, yarr.get() + i, &err
-            );
+        // GSL workspaces and gsl_function objects are not shared between
+        // threads. The integrand and gsl_sf_bessel_jl are reentrant.
+        #pragma omp parallel
+        {
+            IntegrandParamsXnJl params{2 * li, n};
+            gsl_function Func;
+            Func.function = &_integrand_xn_jl;
+            Func.params = &params;
+            gsl_integration_workspace *work =
+                gsl_integration_workspace_alloc(GSL_WORKSPACE_SIZE);
+            double err;
+
+            #pragma omp for schedule(dynamic, 64)
+            for (int i = 0; i < NX - 1; ++i)
+                gsl_integration_qag(
+                    &Func, xarr[i], xarr[i + 1], EPS_ABS, EPS_REL,
+                    GSL_WORKSPACE_SIZE, GSL_INTEG_GAUSS61,
+                    work, yarr.get() + i + 1, &err
+                );
+
+            gsl_integration_workspace_free(work);
+        }
+
+        // Segment integrals sit in yarr[1..NX-1]; turn them into int_0^x.
+        yarr[0] = 0;
+        for (int i = 1; i < NX; ++i)
+            yarr[i] += yarr[i - 1];
 
         if (std::any_of(yarr.get(), yarr.get() + NX, [](double x) {return std::isnan(x);}))
             throw std::runtime_error("NAN in ArinyoP3DModel::setupDerivCache");
@@ -715,7 +729,6 @@ void ArinyoP3DModel::setupDerivCache(int Nell, int n) {
                 0.0, DX, NX, yarr.get())
         );
     }
-    gsl_integration_workspace_free(_work_);
 }
 
 
