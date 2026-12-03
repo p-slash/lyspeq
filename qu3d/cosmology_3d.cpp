@@ -704,7 +704,7 @@ void ArinyoP3DModel::setupDerivCache(int Nell, int n) {
         for (int i = 0; i < NX; ++i)
             gsl_integration_qag(
                 &Func, 0, xarr[i], EPS_ABS, EPS_REL, GSL_WORKSPACE_SIZE, GSL_INTEG_GAUSS61,
-                _work_, &yarr[i], &err
+                _work_, yarr.get() + i, &err
             );
 
         if (std::any_of(yarr.get(), yarr.get() + NX, [](double x) {return std::isnan(x);}))
