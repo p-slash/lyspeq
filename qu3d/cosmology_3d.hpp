@@ -246,12 +246,6 @@ namespace fidcosmo {
         double getVarLss() const { return _varlss; }
         
         void setupDerivCache(int Nell, int n);
-        double evalDerivative(int ell, float r, double k1, double k2) const {
-            double x2 = k2 * r, x1 = k1 * r;
-            double y1 = interp1d_PellDeriv[ell]->evaluate(x1),
-                   y2 = interp1d_PellDeriv[ell]->evaluate(x2);
-            return apodize(r) * (y2 - y1) / fast_pow(r, _n_deriv + 1);
-        }
         double getRmax() const { return rmax; }
 
         /* Pair-pair derivative table. For every (ell, node, ik) it stores
