@@ -841,7 +841,8 @@ public:
 
         #ifdef USE_SPHERICAL_DIST
         float cos_sep = vec.cos_angle(q->vec),
-              cos_half = sqrt((1.0 + cos_sep) / 2.0);
+              cos_half = sqrtf((1.0 + cos_sep) / 2.0);
+        assert(std::isfinite(cos_sep) && std::isfinite(cos_half));
 
         for (int i = 0; i < N; ++i) {
             float a = chi[i] * chi[i], b = 2.0 * chi[i] * cos_sep;
@@ -849,6 +850,7 @@ public:
                 float r = sqrtf(a + (q->chi[j] - b) * q->chi[j]),
                       rz = fabsf(q->chi[j] - chi[i]) * cos_half,
                       mu = rz / r;
+                assert(std::isfinite(r) && std::isfinite(mu));
                 ccov[j + i * M] = legendre(2 * ell, mu) * pp_deriv_cache->evaluate(
                     ell, r, kedges[ik], kedges[ik + 1]);
             }
