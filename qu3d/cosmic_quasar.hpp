@@ -840,15 +840,15 @@ public:
         int M = q->N;
 
         #ifdef USE_SPHERICAL_DIST
-        double cos_sep = vec.cos_angle(q->vec),
-               cos_half = sqrt((1.0 + cos_sep) / 2.0);
+        float cos_sep = vec.cos_angle(q->vec),
+              cos_half = sqrt((1.0 + cos_sep) / 2.0);
 
         for (int i = 0; i < N; ++i) {
-            double a = chi[i] * chi[i], b = 2.0 * chi[i] * cos_sep;
+            float a = chi[i] * chi[i], b = 2.0 * chi[i] * cos_sep;
             for (int j = 0; j < M; ++j) {
-                double r = sqrt(a + (q->chi[j] - b) * q->chi[j]),
-                       rz = fabsf(q->chi[j] - chi[i]) * cos_half,
-                       mu = rz / r;
+                float r = sqrtf(a + (q->chi[j] - b) * q->chi[j]),
+                      rz = fabsf(q->chi[j] - chi[i]) * cos_half,
+                      mu = rz / r;
                 ccov[j + i * M] = legendre(2 * ell, mu) * pp_deriv_cache->evaluate(
                     ell, r, kedges[ik], kedges[ik + 1]);
             }
