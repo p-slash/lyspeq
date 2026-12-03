@@ -805,7 +805,7 @@ void Qu3DEstimator::_openResultsFile() {
     auto jlk = std::make_unique<double[]>(N * bins::NUMBER_OF_P_BANDS + N);
     double dr = radius / N;
     for (int j = 0; j < N; ++j)
-        jlk[j] = dr * j + PpDerivativeCache::X_MIN;
+        jlk[j] = dr * j;
     for (int imu = 0; imu < bins::NUMBER_OF_MULTIPOLES; ++imu) {
         for (int ik = 0; ik < bins::NUMBER_OF_K_BANDS; ++ik) {
             size_t i = ik + bins::NUMBER_OF_K_BANDS * imu;
