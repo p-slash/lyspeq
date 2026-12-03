@@ -837,10 +837,13 @@ public:
             int ell, int ik, double *ccov
     ) const {
         static const double *kedges = pp_deriv_cache->kedges;
+        static const double norm = 1.0 / (2.0 * MY_PI * MY_PI);
         int M = q->N;
 
         #ifdef USE_SPHERICAL_DIST
-        double cos_sep = vec.cos_angle(q->vec), leg = legendre(2 * ell, cos_sep);
+        double cos_sep = vec.cos_angle(q->vec),
+               leg = norm * legendre(2 * ell, cos_sep);
+        if (ell % 2 == 1)  leg = -leg;
 
         for (int i = 0; i < N; ++i) {
             double a = chi[i] * chi[i], b = 2.0 * chi[i] * cos_sep;
