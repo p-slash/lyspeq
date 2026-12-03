@@ -849,8 +849,8 @@ public:
         double w[4];
 
         for (const CosmicQuasar* q : neighbors) {
-            double cos_sep = vec.cos_angle(q->vec),
-                   sin_half2 = std::max(0.0, (1.0 - cos_sep) / 2.0),
+            double cos_sep = vec.cos_angle(q->vec);
+            float  sin_half2 = std::max(0.0, (1.0 - cos_sep) / 2.0),
                    cos_half = sqrt((1.0 + cos_sep) / 2.0);
             int M = q->N;
 
