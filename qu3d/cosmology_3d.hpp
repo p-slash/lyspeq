@@ -254,12 +254,10 @@ namespace fidcosmo {
            not depend on the k-bin (apodization, 1 / r^(n+1), Legendre) once
            and evaluates each shared k-edge once. y is scratch of size Nk + 1. */
         void accumulateDerivative(
-                float r, double mu, double coef, double *acc
+                float r, double mu, double coef, double *acc, double *y
         ) const {
             const int Nell = interp1d_PellDeriv.size(), Nk = getNk();
             const double *kedges = bins::KBAND_EDGES.data();
-
-            static auto y = std::make_unique<double[]>(Nk + 1);
             const double pref = coef * apodize(r) / fast_pow(r, _n_deriv + 1);
 
             for (int ell = 0; ell < Nell; ++ell) {

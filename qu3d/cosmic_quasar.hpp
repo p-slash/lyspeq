@@ -840,9 +840,10 @@ public:
         // Factor 2 accounts for the symmetric (q, this) pairs.
         constexpr double norm = 2.0 / (2.0 * MY_PI * MY_PI);
         const float rmax = p3d_model->getRmax();
-        static auto acc = std::make_unique<double[]>(Ntotal);
 
-        std::fill_n(acc.get(), Ntotal, 0.0);
+        double *acc = GL_CCOV[myomp::getThreadNum()].get();
+        double *y = acc + Ntotal;
+        std::fill_n(acc, Ntotal, 0.0);
 
         for (const CosmicQuasar* q : neighbors) {
             float cos_sep = vec.cos_angle(q->vec),
@@ -859,7 +860,7 @@ public:
 
                     float mu = fabsf(dchi) * cos_half / r;
                     p3d_model->accumulateDerivative(
-                        r, mu, in[i] * q->in[j], acc.get());
+                        r, mu, in[i] * q->in[j], acc, y);
                 }
             }
         }
