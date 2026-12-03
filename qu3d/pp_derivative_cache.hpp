@@ -23,7 +23,8 @@ public:
 
     PpDerivativeCache(int Nell, int n, int Nk, const double *kedges);
 
-    double evaluate(int ell, double r, double k1, double k2) const {
+    double evaluate(int ell, float r, double k1, double k2) const {
+        r += 1e-10;  // Avoid division by zero
         double x2 = k2 * r, x1 = k1 * r;
         // if (x2 > X_MAX)
         //     throw std::out_of_range("PpDerivativeCache::evaluate: x out of range");
