@@ -865,7 +865,7 @@ public:
         double *ccov = GL_CCOV[myomp::getThreadNum()].get();
         static const int Ntotal = pp_deriv_cache->Ntotal;
         static const int Nk = pp_deriv_cache->Nk;
-        static const double norm = 1.0 / (2.0 * MY_PI * MY_PI);
+        static constexpr double norm = 1.0 / (2.0 * MY_PI * MY_PI);
 
         /* Multiply others */
         for (int i = 0; i < Ntotal; ++i) {
