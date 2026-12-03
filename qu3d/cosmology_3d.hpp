@@ -119,6 +119,9 @@ namespace fidcosmo {
 
         std::vector<std::unique_ptr<DiscreteCubicInterpolation1D>>
             interp1d_PellDeriv;
+        std::vector<double> deriv_table;
+        double deriv_inv_dr = 0;
+        int deriv_nr = 0;
 
         std::unique_ptr<fidcosmo::FlatLCDM> cosmo;
 
@@ -126,6 +129,7 @@ namespace fidcosmo {
         void _construcP1D();
         void _getCorrFunc2dS();
         void _calcMultipoles();
+        void _setupDerivTable(int Nell, int n);
         double apodize(double r) const {
             // const static double _rmax_half = rmax / 2.0;
             const static double _r1 = 0.75 * rmax, _dr = rmax - _r1;
@@ -249,28 +253,44 @@ namespace fidcosmo {
             return apodize(r) * (y2 - y1) / fast_pow(r, _n_deriv + 1);
         }
         double getRmax() const { return rmax; }
-        /* Adds coef * (-1)^ell * P_2ell(mu) * evalDerivative(ell, r, k_i, k_i+1)
-           to acc[ell * Nk + ik] for all bins. Computes everything that does
-           not depend on the k-bin (apodization, 1 / r^(n+1), Legendre) once
-           and evaluates each shared k-edge once. y is scratch of size Nk + 1. */
-        void accumulateDerivative(
-                float r, double mu, double coef, double *acc
+
+        /* Pair-pair derivative table. For every (ell, node, ik) it stores
+           (-1)^ell * apodize(r) * int_{k_ik}^{k_ik+1} k^n j_2ell(k r) dk
+           at r = node * dr. A pair at separation r contributes
+           coef * P_2ell(mu) * (table interpolated to r) to bin (ell, ik).
+           Callers histogram coef * P_2ell(mu) * weights into H[ell][node]
+           and contract once with contractDerivTable. */
+        int getDerivTableNodes() const { return deriv_nr; }
+
+        /* Fills w[0..3] with 4-point Lagrange weights; returns first node. */
+        int getDerivTableWeights(double r, double *w) const {
+            const double x = r * deriv_inv_dr;
+            const int base = std::clamp(static_cast<int>(x) - 1, 0, deriv_nr - 4);
+            const double u = x - base;
+            const double um1 = u - 1.0, um2 = u - 2.0, um3 = u - 3.0;
+            w[0] = -um1 * um2 * um3 / 6.0;
+            w[1] = u * um2 * um3 / 2.0;
+            w[2] = -u * um1 * um3 / 2.0;
+            w[3] = u * um1 * um2 / 6.0;
+            return base;
+        }
+
+        /* acc[ell * Nk + ik] += sum_node H[ell * nr + node] * table, for
+           nodes in [lo, hi]. */
+        void contractDerivTable(
+                const double *H, int lo, int hi, double *acc
         ) const {
             const int Nell = interp1d_PellDeriv.size(), Nk = getNk();
-            const double *kedges = bins::KBAND_EDGES.data();
-
-            static auto y = std::make_unique<double[]>(Nk + 1);
-            const double pref = coef * apodize(r) / fast_pow(r, _n_deriv + 1);
-
             for (int ell = 0; ell < Nell; ++ell) {
-                const auto *spl = interp1d_PellDeriv[ell].get();
-                for (int m = 0; m <= Nk; ++m)
-                    y[m] = spl->evaluate(kedges[m] * r);
-                double w = pref * legendre(2 * ell, mu);
-                if (ell % 2 == 1)  w = -w;
                 double *a = acc + ell * Nk;
-                for (int ik = 0; ik < Nk; ++ik)
-                    a[ik] += w * (y[ik + 1] - y[ik]);
+                for (int node = lo; node <= hi; ++node) {
+                    const double h = H[ell * deriv_nr + node];
+                    const double *t =
+                        deriv_table.data() + (ell * deriv_nr + node) * Nk;
+                    #pragma omp simd
+                    for (int ik = 0; ik < Nk; ++ik)
+                        a[ik] += h * t[ik];
+                }
             }
         }
         int getNell() const { return interp1d_PellDeriv.size(); }
