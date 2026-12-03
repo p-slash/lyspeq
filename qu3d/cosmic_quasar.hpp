@@ -836,35 +836,52 @@ public:
     ) {
         #ifdef USE_SPHERICAL_DIST
         const int Ntotal = p3d_model->getNtotal();
-        const int Nk = p3d_model->getNk();
+        const int Nell = p3d_model->getNell();
+        const int Nr = p3d_model->getDerivTableNodes();
         // Factor 2 accounts for the symmetric (q, this) pairs.
         constexpr double norm = 2.0 / (2.0 * MY_PI * MY_PI);
         const float rmax = p3d_model->getRmax();
 
-        double *acc = GL_CCOV[myomp::getThreadNum()].get();
-        double *y = acc + Ntotal;
-        std::fill_n(acc, Ntotal, 0.0);
+        // Pairs are histogrammed in r (with interpolation weights) per
+        // multipole, then contracted once with the table over k-bins.
+        std::vector<double> H(static_cast<size_t>(Nell) * Nr, 0.0);
+        int lo = Nr, hi = -1;
+        double w[4];
 
         for (const CosmicQuasar* q : neighbors) {
-            float cos_sep = vec.cos_angle(q->vec),
-                  sin_half2 = std::max(0.0f, (1.0f - cos_sep) / 2.0f),
-                  cos_half = sqrtf((1.0f + cos_sep) / 2.0f);
+            double cos_sep = vec.cos_angle(q->vec),
+                   sin_half2 = std::max(0.0, (1.0 - cos_sep) / 2.0),
+                   cos_half = sqrt((1.0 + cos_sep) / 2.0);
             int M = q->N;
 
             for (int i = 0; i < N; ++i) {
                 float a = 4.0f * sin_half2 * chi[i];
                 for (int j = 0; j < M; ++j) {
                     float dchi = q->chi[j] - chi[i];
-                    float r = sqrtf(dchi * dchi + a * q->chi[j]) + 1e-10f;
+                    float r = sqrtf(dchi * dchi + a * q->chi[j]);
                     if (r >= rmax)  continue;
 
-                    float mu = fabsf(dchi) * cos_half / r;
-                    p3d_model->accumulateDerivative(
-                        r, mu, in[i] * q->in[j], acc, y);
+                    double mu = (r > 0) ? fabsf(dchi) * cos_half / r : 0.0,
+                           coef = in[i] * q->in[j];
+                    int base = p3d_model->getDerivTableWeights(r, w);
+                    lo = std::min(lo, base);
+                    hi = std::max(hi, base + 3);
+                    for (int ell = 0; ell < Nell; ++ell) {
+                        double c = coef * legendre(2 * ell, mu);
+                        double *h = H.data() + static_cast<size_t>(ell) * Nr + base;
+                        h[0] += c * w[0];
+                        h[1] += c * w[1];
+                        h[2] += c * w[2];
+                        h[3] += c * w[3];
+                    }
                 }
             }
         }
 
+        if (hi < 0)  return;
+
+        std::vector<double> acc(Ntotal, 0.0);
+        p3d_model->contractDerivTable(H.data(), lo, hi, acc.data());
         for (int i = 0; i < Ntotal; ++i)
             outbins[i] += norm * acc[i];
         #else

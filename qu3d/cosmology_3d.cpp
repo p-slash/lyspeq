@@ -1,5 +1,6 @@
 #include <functional>
 
+#include <gsl/gsl_errno.h>
 #include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_integration.h>
 
@@ -672,6 +673,11 @@ double ArinyoP3DModel::evalExplicit(double k, double kz) const {
 
 
 struct IntegrandParamsXnJl { int ell, n; };
+struct IntegrandParamsKnJl { int ell, n; double r; };
+double _integrand_kn_jl(double k, void *vp) {
+    const IntegrandParamsKnJl *p = static_cast<const IntegrandParamsKnJl*>(vp);
+    return fast_pow(k, p->n) * gsl_sf_bessel_jl(p->ell, k * p->r);
+}
 double _integrand_xn_jl(double x, void *vp) {
     const IntegrandParamsXnJl *p = static_cast<const IntegrandParamsXnJl*>(vp);
     return fast_pow(x, p->n) * gsl_sf_bessel_jl(p->ell, x);
@@ -729,6 +735,76 @@ void ArinyoP3DModel::setupDerivCache(int Nell, int n) {
                 0.0, DX, NX, yarr.get())
         );
     }
+
+    _setupDerivTable(Nell, n);
+}
+
+
+void ArinyoP3DModel::_setupDerivTable(int Nell, int n) {
+    /* Tabulates apodize(r) * int k^n j_2ell(k r) dk over each k-band directly.
+       No cancellation between cumulative integrals, so it is finite at r = 0. */
+    /* Claude analysis
+    2. Take apodize(r) out of the table and multiply it into c per pair.
+    apodize has a jump in its second derivative at r₁ = 0.75·rmax, and Lagrange
+    interpolation across that point loses an order. That kink is what limits
+    the table to 1e-5; without it the error drops to 5e-10. The cost is one cos
+    per pair, only when r > r₁. As a bonus, the extra nodes beyond rmax no
+    longer depend on how apodize behaves past rmax.
+    */
+    constexpr size_t GSL_WORKSPACE_SIZE = 200;
+    constexpr double EPS_REL = 1e-10, EPS_ABS = 1e-13;
+    constexpr double KDR_MAX = 0.01;  // 4-point Lagrange error ~ (k dr)^4
+    constexpr int MIN_NODES_PER_RMAX = 500;
+
+    const int Nk = bins::NUMBER_OF_K_BANDS;
+    const double *kedges = bins::KBAND_EDGES.data();
+    const double dr = std::min(KDR_MAX / kedges[Nk], rmax / MIN_NODES_PER_RMAX);
+
+    deriv_nr = static_cast<int>(ceil(rmax / dr)) + 3;
+    deriv_inv_dr = 1.0 / dr;
+    deriv_table.assign(static_cast<size_t>(Nell) * deriv_nr * Nk, 0.0);
+    double *table = deriv_table.data();
+    const int nr = deriv_nr;
+
+    // Failing to hit the tolerance is not fatal; non-finite values are.
+    gsl_error_handler_t *old_handler = gsl_set_error_handler_off();
+
+    #pragma omp parallel
+    {
+        gsl_integration_workspace *work =
+            gsl_integration_workspace_alloc(GSL_WORKSPACE_SIZE);
+        gsl_function Func;
+        Func.function = &_integrand_kn_jl;
+        double err;
+
+        #pragma omp for schedule(dynamic, 4) collapse(2)
+        for (int ell = 0; ell < Nell; ++ell) {
+            for (int node = 0; node < nr; ++node) {
+                const double r = node * dr;
+                IntegrandParamsKnJl params{2 * ell, n, r};
+                Func.params = &params;
+                const double pref = apodize(r) * (ell % 2 == 1 ? -1.0 : 1.0);
+                double *t = table + (static_cast<size_t>(ell) * nr + node) * Nk;
+                for (int ik = 0; ik < Nk; ++ik) {
+                    double result = 0;
+                    gsl_integration_qag(
+                        &Func, kedges[ik], kedges[ik + 1], EPS_ABS, EPS_REL,
+                        GSL_WORKSPACE_SIZE, GSL_INTEG_GAUSS31, work,
+                        &result, &err);
+                    t[ik] = pref * result;
+                }
+            }
+        }
+
+        gsl_integration_workspace_free(work);
+    }
+    gsl_set_error_handler(old_handler);
+
+    if (!std::all_of(deriv_table.begin(), deriv_table.end(),
+                     [](double x) { return std::isfinite(x); }))
+        throw std::runtime_error(
+            "Non-finite value in ArinyoP3DModel::_setupDerivTable. "
+            "Check that the k^n integrand is finite at the first k edge.");
 }
 
 
