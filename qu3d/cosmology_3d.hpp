@@ -243,10 +243,7 @@ namespace fidcosmo {
         
         void setupDerivCache(int Nell, int n);
         double evalDerivative(int ell, float r, double k1, double k2) const {
-            r += 1e-10;  // Avoid division by zero
             double x2 = k2 * r, x1 = k1 * r;
-            // if (x2 > X_MAX)
-            //     throw std::out_of_range("PpDerivativeCache::evaluate: x out of range");
             double y1 = interp1d_PellDeriv[ell]->evaluate(x1),
                    y2 = interp1d_PellDeriv[ell]->evaluate(x2);
             return apodize(r) * (y2 - y1) / fast_pow(r, _n_deriv + 1);

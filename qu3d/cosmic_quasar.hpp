@@ -19,7 +19,6 @@
 
 #include "qu3d/cosmology_3d.hpp"
 #include "qu3d/contmarg_file.hpp"
-#include "qu3d/pp_derivative_cache.hpp"
 
 // The shift of RA to have continous regions in the sky (for eBOSS: 1.0)
 constexpr double ra_shift = 0.0;
@@ -841,14 +840,15 @@ public:
 
         #ifdef USE_SPHERICAL_DIST
         float cos_sep = vec.cos_angle(q->vec),
-              cos_half = sqrtf((1.0 + cos_sep) / 2.0);
-        assert(std::isfinite(cos_sep) && std::isfinite(cos_half));
+              sin_half2 = std::max(0.0f, (1.0f - cos_sep) / 2.0f),
+              cos_half = sqrtf((1.0f + cos_sep) / 2.0f);
 
         for (int i = 0; i < N; ++i) {
-            float a = chi[i] * chi[i], b = 2.0 * chi[i] * cos_sep;
+            float a = 4.0f * sin_half2 * chi[i];
             for (int j = 0; j < M; ++j) {
-                float r = sqrtf(a + (q->chi[j] - b) * q->chi[j]),
-                      rz = fabsf(q->chi[j] - chi[i]) * cos_half,
+                float dchi = q->chi[j] - chi[i];
+                float r = sqrtf(dchi * dchi + a * q->chi[j]) + 1e-10f,
+                      rz = fabsf(dchi) * cos_half,
                       mu = rz / r;
                 assert(std::isfinite(r) && std::isfinite(mu));
                 ccov[j + i * M] = legendre(2 * ell, mu) * p3d_model->evalDerivative(
