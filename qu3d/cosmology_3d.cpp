@@ -1,4 +1,5 @@
-#include <functional>
+#include <algorithm>
+#include <stdexcept>
 
 #include <gsl/gsl_errno.h>
 #include <gsl/gsl_sf_bessel.h>
@@ -672,94 +673,45 @@ double ArinyoP3DModel::evalExplicit(double k, double kz) const {
 }
 
 
-struct IntegrandParamsXnJl { int ell, n; };
-struct IntegrandParamsKnJl { int ell, n; double r; };
-double _integrand_kn_jl(double k, void *vp) {
-    const IntegrandParamsKnJl *p = static_cast<const IntegrandParamsKnJl*>(vp);
-    return fast_pow(k, p->n) * gsl_sf_bessel_jl(p->ell, k * p->r);
-}
-double _integrand_xn_jl(double x, void *vp) {
-    const IntegrandParamsXnJl *p = static_cast<const IntegrandParamsXnJl*>(vp);
-    return fast_pow(x, p->n) * gsl_sf_bessel_jl(p->ell, x);
-}
-
-void ArinyoP3DModel::setupDerivCache(int Nell, int n) {
-    constexpr size_t GSL_WORKSPACE_SIZE = 10000;
-    constexpr double EPS_REL = 1e-8, EPS_ABS = 1e-14;
-    constexpr static double X_MAX = 1e3;
-    constexpr static int NX = 10001;
-    constexpr static double DX = X_MAX / (NX - 1.0);
-
-    _n_deriv = n;
-    interp1d_PellDeriv.reserve(Nell);
-    auto xarr = std::make_unique<double[]>(NX);
-    auto yarr = std::make_unique<double[]>(NX);
-
-    for (int i = 0; i < NX; ++i)
-        xarr[i] = i * DX;
-
-    for (int li = 0; li < Nell; ++li) {
-        // GSL workspaces and gsl_function objects are not shared between
-        // threads. The integrand and gsl_sf_bessel_jl are reentrant.
-        #pragma omp parallel
-        {
-            IntegrandParamsXnJl params{2 * li, n};
-            gsl_function Func;
-            Func.function = &_integrand_xn_jl;
-            Func.params = &params;
-            gsl_integration_workspace *work =
-                gsl_integration_workspace_alloc(GSL_WORKSPACE_SIZE);
-            double err;
-
-            #pragma omp for schedule(dynamic, 64)
-            for (int i = 0; i < NX - 1; ++i)
-                gsl_integration_qag(
-                    &Func, xarr[i], xarr[i + 1], EPS_ABS, EPS_REL,
-                    GSL_WORKSPACE_SIZE, GSL_INTEG_GAUSS61,
-                    work, yarr.get() + i + 1, &err
-                );
-
-            gsl_integration_workspace_free(work);
-        }
-
-        // Segment integrals sit in yarr[1..NX-1]; turn them into int_0^x.
-        yarr[0] = 0;
-        for (int i = 1; i < NX; ++i)
-            yarr[i] += yarr[i - 1];
-
-        if (std::any_of(yarr.get(), yarr.get() + NX, [](double x) {return std::isnan(x);}))
-            throw std::runtime_error("NAN in ArinyoP3DModel::setupDerivCache");
-
-        interp1d_PellDeriv.push_back(
-            std::make_unique<DiscreteCubicInterpolation1D>(
-                0.0, DX, NX, yarr.get())
-        );
-    }
-
-    _setupDerivTable(Nell, n);
+struct IntegrandParamsWJl {
+    const fidcosmo::ArinyoP3DModel::BandKernel *W; int ik, ell; double r;
+};
+double _integrand_w_jl(double k, void *vp) {
+    const IntegrandParamsWJl *p = static_cast<const IntegrandParamsWJl*>(vp);
+    return k * k * (*p->W)(p->ik, k) * gsl_sf_bessel_jl(p->ell, k * p->r);
 }
 
 
-void ArinyoP3DModel::_setupDerivTable(int Nell, int n) {
-    /* Tabulates apodize(r) * int k^n j_2ell(k r) dk over each k-band directly.
-       No cancellation between cumulative integrals, so it is finite at r = 0. */
-    /* Claude analysis
-    2. Take apodize(r) out of the table and multiply it into c per pair.
-    apodize has a jump in its second derivative at r₁ = 0.75·rmax, and Lagrange
-    interpolation across that point loses an order. That kink is what limits
-    the table to 1e-5; without it the error drops to 5e-10. The cost is one cos
-    per pair, only when r > r₁. As a bonus, the extra nodes beyond rmax no
-    longer depend on how apodize behaves past rmax.
-    */
+void ArinyoP3DModel::setupDerivTable(
+        int Nell, const BandKernel &W,
+        const std::vector<std::vector<double>> &knots
+) {
+    /* Tabulates (-1)^ell int k^2 W_ik(k) j_2ell(k r) dk for every band
+       directly. W includes any 1/k^N factor. Each band is integrated piecewise
+       between its knots, so kinks in W (e.g. triangular kernels) do not slow
+       down the quadrature. apodize(r) is applied per pair by the caller. */
     constexpr size_t GSL_WORKSPACE_SIZE = 200;
     constexpr double EPS_REL = 1e-10, EPS_ABS = 1e-13;
     constexpr double KDR_MAX = 0.01;  // 4-point Lagrange error ~ (k dr)^4
     constexpr int MIN_NODES_PER_RMAX = 500;
 
-    const int Nk = bins::NUMBER_OF_K_BANDS;
-    const double *kedges = bins::KBAND_EDGES.data();
-    const double dr = std::min(KDR_MAX / kedges[Nk], rmax / MIN_NODES_PER_RMAX);
+    const int Nk = knots.size();
+    if (Nk != bins::NUMBER_OF_K_BANDS)
+        throw std::invalid_argument(
+            "ArinyoP3DModel::setupDerivTable: need knots for every k band.");
 
+    double kmax = 0;
+    for (const auto &kn : knots) {
+        if (kn.size() < 2 || !std::is_sorted(kn.begin(), kn.end()))
+            throw std::invalid_argument(
+                "ArinyoP3DModel::setupDerivTable: knots of each band must be "
+                "sorted and have at least two points.");
+        kmax = std::max(kmax, kn.back());
+    }
+
+    const double dr = std::min(KDR_MAX / kmax, rmax / MIN_NODES_PER_RMAX);
+
+    deriv_nell = Nell;
     deriv_nr = static_cast<int>(ceil(rmax / dr)) + 3;
     deriv_inv_dr = 1.0 / dr;
     deriv_table.assign(static_cast<size_t>(Nell) * deriv_nr * Nk, 0.0);
@@ -774,25 +726,30 @@ void ArinyoP3DModel::_setupDerivTable(int Nell, int n) {
         gsl_integration_workspace *work =
             gsl_integration_workspace_alloc(GSL_WORKSPACE_SIZE);
         gsl_function Func;
-        Func.function = &_integrand_kn_jl;
+        Func.function = &_integrand_w_jl;
         double err;
 
         #pragma omp for schedule(dynamic, 4) collapse(2)
         for (int ell = 0; ell < Nell; ++ell) {
-            const double pref = (ell % 2 == 1 ? -1.0 : 1.0);
             for (int node = 0; node < nr; ++node) {
-                const double r = node * dr;
-                IntegrandParamsKnJl params{2 * ell, n, r};
+                const double pref = (ell % 2 == 1 ? -1.0 : 1.0);
+                IntegrandParamsWJl params{&W, 0, 2 * ell, node * dr};
                 Func.params = &params;
-                // const double pref = apodize(r) * (ell % 2 == 1 ? -1.0 : 1.0);
                 double *t = table + (static_cast<size_t>(ell) * nr + node) * Nk;
                 for (int ik = 0; ik < Nk; ++ik) {
-                    double result = 0;
-                    gsl_integration_qag(
-                        &Func, kedges[ik], kedges[ik + 1], EPS_ABS, EPS_REL,
-                        GSL_WORKSPACE_SIZE, GSL_INTEG_GAUSS31, work,
-                        &result, &err);
-                    t[ik] = pref * result;
+                    params.ik = ik;
+                    const std::vector<double> &kn = knots[ik];
+                    double sum = 0;
+                    for (size_t s = 0; s + 1 < kn.size(); ++s) {
+                        if (!(kn[s + 1] > kn[s]))  continue;
+                        double result = 0;
+                        gsl_integration_qag(
+                            &Func, kn[s], kn[s + 1], EPS_ABS, EPS_REL,
+                            GSL_WORKSPACE_SIZE, GSL_INTEG_GAUSS31, work,
+                            &result, &err);
+                        sum += result;
+                    }
+                    t[ik] = pref * sum;
                 }
             }
         }
@@ -804,8 +761,8 @@ void ArinyoP3DModel::_setupDerivTable(int Nell, int n) {
     if (!std::all_of(deriv_table.begin(), deriv_table.end(),
                      [](double x) { return std::isfinite(x); }))
         throw std::runtime_error(
-            "Non-finite value in ArinyoP3DModel::_setupDerivTable. "
-            "Check that the k^n integrand is finite at the first k edge.");
+            "Non-finite value in ArinyoP3DModel::setupDerivTable. "
+            "Check that k^2 W(k) is integrable at the first k edge.");
 }
 
 

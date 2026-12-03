@@ -2,6 +2,8 @@
 #define COSMOLOGY_3D_H
 
 #include <cmath>
+#include <functional>
+#include <vector>
 #include <memory>
 #include <string>
 
@@ -107,7 +109,6 @@ namespace fidcosmo {
         double b_F, alpha_F, beta_F, k_p, q_1, a_nu, b_nu, k_nu, rscale_long, rmax;
         double b_HCD, beta_HCD, L_HCD, beta_metal, sigma_v;
         double KMAX_HALO;
-        int _n_deriv;
 
         std::vector<std::pair<double, double>> b_dr_pair_metals;
         std::unique_ptr<DiscreteCubicInterpolation1D> interp_growth;
@@ -117,11 +118,9 @@ namespace fidcosmo {
             interp1d_pT, interp1d_cfS, interp1d_cfT;
         MultipoleInterpolation xi_ell_T, p3d_ell_T;
 
-        std::vector<std::unique_ptr<DiscreteCubicInterpolation1D>>
-            interp1d_PellDeriv;
         std::vector<double> deriv_table;
         double deriv_inv_dr = 0;
-        int deriv_nr = 0;
+        int deriv_nr = 0, deriv_nell = 0;
 
         std::unique_ptr<fidcosmo::FlatLCDM> cosmo;
 
@@ -129,7 +128,6 @@ namespace fidcosmo {
         void _construcP1D();
         void _getCorrFunc2dS();
         void _calcMultipoles();
-        void _setupDerivTable(int Nell, int n);
 
         double tophat2(double r2) const {
             const static double _rmax_half = rmax / 2.0;
@@ -245,15 +243,23 @@ namespace fidcosmo {
 
         double getVarLss() const { return _varlss; }
         
-        void setupDerivCache(int Nell, int n);
         double getRmax() const { return rmax; }
 
-        /* Pair-pair derivative table. For every (ell, node, ik) it stores
-           (-1)^ell * apodize(r) * int_{k_ik}^{k_ik+1} k^n j_2ell(k r) dk
-           at r = node * dr. A pair at separation r contributes
-           coef * P_2ell(mu) * (table interpolated to r) to bin (ell, ik).
-           Callers histogram coef * P_2ell(mu) * weights into H[ell][node]
-           and contract once with contractDerivTable. */
+        /* Pair-pair derivative table. With P_2ell(k) = sum_ik theta W_ik(k),
+           it stores for every (ell, node, ik)
+           (-1)^ell * int k^2 W_ik(k) j_2ell(k r) dk  at r = node * dr.
+           A pair at separation r contributes
+           coef * apodize(r) * P_2ell(mu) * (table interpolated to r) to bin
+           (ell, ik). Callers histogram coef * apodize(r) * P_2ell(mu) * weights
+           into H[ell][node] and contract once with contractDerivTable.
+
+           W(ik, k): band kernel including any 1/k^N factor.
+           knots[ik]: sorted points; W_ik is smooth between consecutive knots
+           and zero outside [knots[ik].front(), knots[ik].back()]. */
+        using BandKernel = std::function<double(int, double)>;
+        void setupDerivTable(
+            int Nell, const BandKernel &W,
+            const std::vector<std::vector<double>> &knots);
         int getDerivTableNodes() const { return deriv_nr; }
 
         /* Fills w[0..3] with 4-point Lagrange weights; returns first node. */
@@ -274,7 +280,7 @@ namespace fidcosmo {
         void contractDerivTable(
                 const double *H, int lo, int hi, double *acc
         ) const {
-            const int Nell = interp1d_PellDeriv.size(), Nk = getNk();
+            const int Nell = deriv_nell, Nk = getNk();
             for (int ell = 0; ell < Nell; ++ell) {
                 double *a = acc + ell * Nk;
                 for (int node = lo; node <= hi; ++node) {
@@ -287,8 +293,8 @@ namespace fidcosmo {
                 }
             }
         }
-        int getNell() const { return interp1d_PellDeriv.size(); }
-        int getNtotal() const { return interp1d_PellDeriv.size() * bins::NUMBER_OF_K_BANDS; }
+        int getNell() const { return deriv_nell; }
+        int getNtotal() const { return deriv_nell * bins::NUMBER_OF_K_BANDS; }
         int getNk() const { return bins::NUMBER_OF_K_BANDS; }
 
         void write(ioh::Qu3dFile *out);
