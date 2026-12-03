@@ -863,7 +863,7 @@ public:
                     if (r >= rmax)  continue;
 
                     double mu = (r > 0) ? fabsf(dchi) * cos_half / r : 0.0,
-                           coef = in[i] * q->in[j];
+                           coef = in[i] * q->in[j] * p3d_model->apodize(r);
                     int base = p3d_model->getDerivTableWeights(r, w);
                     lo = std::min(lo, base);
                     hi = std::max(hi, base + 3);

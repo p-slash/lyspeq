@@ -779,11 +779,12 @@ void ArinyoP3DModel::_setupDerivTable(int Nell, int n) {
 
         #pragma omp for schedule(dynamic, 4) collapse(2)
         for (int ell = 0; ell < Nell; ++ell) {
+            const double pref = (ell % 2 == 1 ? -1.0 : 1.0);
             for (int node = 0; node < nr; ++node) {
                 const double r = node * dr;
                 IntegrandParamsKnJl params{2 * ell, n, r};
                 Func.params = &params;
-                const double pref = apodize(r) * (ell % 2 == 1 ? -1.0 : 1.0);
+                // const double pref = apodize(r) * (ell % 2 == 1 ? -1.0 : 1.0);
                 double *t = table + (static_cast<size_t>(ell) * nr + node) * Nk;
                 for (int ik = 0; ik < Nk; ++ik) {
                     double result = 0;
