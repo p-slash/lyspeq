@@ -107,6 +107,7 @@ namespace fidcosmo {
         double b_F, alpha_F, beta_F, k_p, q_1, a_nu, b_nu, k_nu, rscale_long, rmax;
         double b_HCD, beta_HCD, L_HCD, beta_metal, sigma_v;
         double KMAX_HALO;
+        int _n_deriv;
 
         std::vector<std::pair<double, double>> b_dr_pair_metals;
         std::unique_ptr<DiscreteCubicInterpolation1D> interp_growth;
@@ -115,6 +116,9 @@ namespace fidcosmo {
         std::unique_ptr<DiscreteCubicInterpolation1D>
             interp1d_pT, interp1d_cfS, interp1d_cfT;
         MultipoleInterpolation xi_ell_T, p3d_ell_T;
+
+        std::vector<std::unique_ptr<DiscreteCubicInterpolation1D>>
+            interp1d_PellDeriv;
 
         std::unique_ptr<fidcosmo::FlatLCDM> cosmo;
 
@@ -236,6 +240,21 @@ namespace fidcosmo {
         #endif
 
         double getVarLss() const { return _varlss; }
+        
+        void setupDerivCache(int Nell, int n);
+        double evalDerivative(int ell, float r, double k1, double k2) const {
+            r += 1e-10;  // Avoid division by zero
+            double x2 = k2 * r, x1 = k1 * r;
+            // if (x2 > X_MAX)
+            //     throw std::out_of_range("PpDerivativeCache::evaluate: x out of range");
+            double y1 = interp1d_PellDeriv[ell]->evaluate(x1),
+                   y2 = interp1d_PellDeriv[ell]->evaluate(x2);
+            return apodize(r) * (y2 - y1) / fast_pow(r, _n_deriv + 1);
+        }
+        int getNell() const { return interp1d_PellDeriv.size(); }
+        int getNtotal() const { return interp1d_PellDeriv.size() * bins::NUMBER_OF_K_BANDS; }
+        int getNk() const { return bins::NUMBER_OF_K_BANDS; }
+
         void write(ioh::Qu3dFile *out);
     };
 }

@@ -1,5 +1,6 @@
 #include <functional>
 
+#include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_integration.h>
 
 #include "qu3d/cosmology_3d.hpp"
@@ -670,6 +671,54 @@ double ArinyoP3DModel::evalExplicit(double k, double kz) const {
 }
 
 
+struct IntegrandParamsXnJl { int ell, n; };
+double _integrand_xn_jl(double x, void *vp) {
+    const IntegrandParamsXnJl *p = static_cast<const IntegrandParamsXnJl*>(vp);
+    return fast_pow(x, p->n) * gsl_sf_bessel_jl(p->ell, x);
+}
+
+void ArinyoP3DModel::setupDerivCache(int Nell, int n) {
+    constexpr size_t GSL_WORKSPACE_SIZE = 10000;
+    constexpr double EPS_REL = 1e-10, EPS_ABS = 0;
+    constexpr static double X_MAX = 1e3;
+    constexpr static int NX = 10001;
+    constexpr static double DX = X_MAX / (NX - 1.0);
+
+    _n_deriv = n;
+    interp1d_PellDeriv.reserve(Nell);
+    auto xarr = std::make_unique<double[]>(NX);
+    auto yarr = std::make_unique<double[]>(NX);
+
+    for (int i = 0; i < NX; ++i)
+        xarr[i] = i * DX;
+
+    gsl_integration_workspace *_work_ =
+        gsl_integration_workspace_alloc(GSL_WORKSPACE_SIZE);
+    gsl_function Func;
+    Func.function = &_integrand_xn_jl;
+    double err;
+
+    for (int li = 0; li < Nell; ++li) {
+        IntegrandParamsXnJl params{2 * li, n};
+        Func.params = &params;
+        for (int i = 0; i < NX; ++i)
+            gsl_integration_qag(
+                &Func, 0, xarr[i], EPS_ABS, EPS_REL, GSL_WORKSPACE_SIZE, GSL_INTEG_GAUSS61,
+                _work_, &yarr[i], &err
+            );
+
+        if (std::any_of(yarr.get(), yarr.get() + NX, [](double x) {return std::isnan(x);}))
+            throw std::runtime_error("NAN in PpDerivativeCache::indefinite_integral_xn_jl");
+
+        interp1d_PellDeriv.push_back(
+            std::make_unique<DiscreteCubicInterpolation1D>(
+                0.0, DX, NX, yarr.get())
+        );
+    }
+    gsl_integration_workspace_free(_work_);
+}
+
+
 void ArinyoP3DModel::write(ioh::Qu3dFile *out) {
     constexpr int nlnk = 502, nlnk2 = nlnk * nlnk;
     const double dlnk = (LNKMAX - LNKMIN) / (nlnk - 2);
@@ -761,6 +810,24 @@ void ArinyoP3DModel::write(ioh::Qu3dFile *out) {
         out->write(cfsarr + l * nr, nr,
                    std::string("Xiell_L") + std::to_string(2 * l));
     out->flush();
+
+    /*
+    constexpr int N = 100;
+    auto jlk = std::make_unique<double[]>(N * bins::NUMBER_OF_P_BANDS + N);
+    double dr = radius / N;
+    for (int j = 0; j < N; ++j)
+        jlk[j] = dr * j;
+    for (int imu = 0; imu < bins::NUMBER_OF_MULTIPOLES; ++imu) {
+        for (int ik = 0; ik < bins::NUMBER_OF_K_BANDS; ++ik) {
+            size_t i = ik + bins::NUMBER_OF_K_BANDS * imu;
+            for (int j = 0; j < N; ++j)
+                jlk[j + (i + 1) * N] = bins::pp_derivative_cache->evaluate(
+                    imu, jlk[j], bins::KBAND_EDGES[ik], bins::KBAND_EDGES[ik + 1]);
+        }
+    }
+    result_file->write(jlk.get(), N * bins::NUMBER_OF_P_BANDS, "PpDerivCache", N);
+     result_file->flush();
+    */
 }
 
 #if 0
