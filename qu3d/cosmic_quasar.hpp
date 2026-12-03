@@ -407,7 +407,8 @@ public:
                 ccov[j + i * N] = interp->evaluate(rz);
             }
         }
-        return mxhelp::my_cblas_dsymvdot(in_isig, ccov, search.get(), N);
+        // in is multiplied by growth in multiplyDerivVectors
+        return mxhelp::my_cblas_dsymvdot(in, ccov, search.get(), N);
     }
 
     void subtractDerivBDFromTruthIsig(

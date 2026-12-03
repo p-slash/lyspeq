@@ -1622,9 +1622,6 @@ void Qu3DEstimator::subtractDerivBD(double *mesh_estimate) {
     const int nmax = bins::NUMBER_OF_P_BANDS;
     #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 4)
     for (auto &qso : quasars) {
-        for (int i = 0; i < qso->N; ++i)
-            qso->in_isig[i] = qso->in[i] * qso->growth[i];
-
         for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i) {
             auto interp = interps1d_deriv_bd[i].get();
             lout[i] += qso->multDerivativeBD(interp);
