@@ -881,7 +881,7 @@ public:
             #pragma omp simd reduction(+:sum)
             for (int j = 0; j < N; ++j)
                 sum += out[j] * in[j];
-            outbins[i] = sum;
+            outbins[i] += sum;
         }
     }
 
