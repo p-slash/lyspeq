@@ -681,6 +681,35 @@ void Qu3DEstimator::estimateFisherDirect() {
     4. Multiply init random (mesh_rnd) deriv mat. to *truth (through mesh).
     5. Solve C^-1 . Qk' . z.
     6. Multiply mesh_fh and mesh.
+
+    KNOWN ISSUE (UsePairPairDerivatives > 0 or UseYamamotoDerivatives > 0):
+    Step 6 must be the bilinear form (C^-1 Qk' z)^T Qk (C^-1 z). The mesh
+    path does this through `other` (mesh_fh holds FFT[C^-1 z]). The
+    pair-pair part (CosmicQuasar::multPpDerivative) ignores `other` and
+    uses qso->in on both sides, i.e. (C^-1 Qk' z)^T Qk (C^-1 Qk' z), whose
+    expectation is Tr[Qk'^T C^-1 Qk C^-1 Qk'], not Tr[C^-1 Qk C^-1 Qk'].
+    The Yamamoto mesh path throws for other != nullptr.
+    With the short/long split, the right slot (multDerivMatrixVec) also
+    still applies the full band kernel on the mesh; that is fine as the
+    "true" derivative up to mesh resolution, but differs from the
+    estimator's short + long kernel at high k.
+
+    Plan:
+    1. Before the loop over k, save C^-1 z per quasar into a spare buffer
+       (e.g. qso->sc_eta is free after step 3, or add qso->aux).
+    2. Add CosmicQuasar::multPpDerivative(p3d_model, const double *u_other,
+       double *outbins), where pair (i in this, j in q) contributes
+       0.5 * (in[i] * q->u_other[j] + u_other[i] * q->in[j]) * T(r, mu),
+       so the result is the symmetrized bilinear form.
+    3. Yamamoto: deposit C^-1 z with the moment weights once per moment
+       and FFT (28 moments for 4 multipoles; cache them across k only if
+       memory allows), then use Re[F_other(k)^* G_alpha(k)] in place of
+       Re[y(k)^* G_alpha(k)], symmetrized the same way.
+    4. In multiplyDerivVectors, pass the buffer from 1 to both when
+       other != nullptr.
+    5. Test: with C^-1 replaced by the identity and Qk' = Qk built from the
+       same kernel, the result must match 2 x the covariance from
+       estimateTotalBiasMc with unit-variance block randoms.
     */
     LOG::LOGGER.STD("Estimating Fisher directly.\n");
     verbose = false;
