@@ -832,24 +832,24 @@ public:
         }
     }
 
-    double setCrossDerivative(
+    void setCrossDerivative(
             const CosmicQuasar *q, const PpDerivativeCache *pp_deriv_cache,
             int ell, int ik, double *ccov
     ) const {
         static const double *kedges = pp_deriv_cache->kedges;
-        static const double norm = 1.0 / (2.0 * MY_PI * MY_PI);
         int M = q->N;
 
         #ifdef USE_SPHERICAL_DIST
         double cos_sep = vec.cos_angle(q->vec),
-               leg = norm * legendre(2 * ell, cos_sep);
-        if (ell % 2 == 1)  leg = -leg;
+               cos_half = sqrt((1.0 + cos_sep) / 2.0);
 
         for (int i = 0; i < N; ++i) {
             double a = chi[i] * chi[i], b = 2.0 * chi[i] * cos_sep;
             for (int j = 0; j < M; ++j) {
-                double r = sqrt(a + (q->chi[j] - b) * q->chi[j]);
-                ccov[j + i * M] = pp_deriv_cache->evaluate(
+                double r = sqrt(a + (q->chi[j] - b) * q->chi[j]),
+                       rz = fabsf(q->chi[j] - chi[i]) * cos_half,
+                       mu = rz / r;
+                ccov[j + i * M] = legendre(2 * ell, mu) * pp_deriv_cache->evaluate(
                     ell, r, kedges[ik], kedges[ik + 1]);
             }
         }
@@ -857,7 +857,6 @@ public:
         throw std::runtime_error(
             "CosmicQuasar::setCrossDerivative: Equirectangular projection not implemented yet.");
         #endif
-        return leg;
     }
 
     void multPpDerivative(
@@ -866,22 +865,24 @@ public:
         double *ccov = GL_CCOV[myomp::getThreadNum()].get();
         static const int Ntotal = pp_deriv_cache->Ntotal;
         static const int Nk = pp_deriv_cache->Nk;
+        static const double norm = 1.0 / (2.0 * MY_PI * MY_PI);
 
         /* Multiply others */
         for (int i = 0; i < Ntotal; ++i) {
             int imu = i / Nk, ik = i % Nk;
             std::fill_n(out, N, 0.0);
             for (const CosmicQuasar* q : neighbors) {
-                double leg = setCrossDerivative(q, pp_deriv_cache, imu, ik, ccov);
+                setCrossDerivative(q, pp_deriv_cache, imu, ik, ccov);
                 int M = q->N;
-                cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0 * leg,
+                cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
                             ccov, M, q->in, 1, 1.0, out, 1);
             }
             double sum = 0;
             #pragma omp simd reduction(+:sum)
             for (int j = 0; j < N; ++j)
                 sum += out[j] * in[j];
-            outbins[i] += sum;
+            if (imu % 2 == 1)  sum = -sum;
+            outbins[i] += sum * norm;
         }
     }
 
