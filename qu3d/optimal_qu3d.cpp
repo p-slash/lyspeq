@@ -1592,7 +1592,8 @@ void Qu3DEstimator::multiplyDerivVectors(
     }
 
     if (bins::USE_PAIR_PAIR_DERIVATIVES) {
-        #pragma omp parallel for schedule(dynamic, 4)
+        const int nmax = bins::NUMBER_OF_P_BANDS;
+        #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 1)
         for (auto &qso : quasars)
             qso->multPpDerivative(p3d_model.get(), lout);
     } else {
