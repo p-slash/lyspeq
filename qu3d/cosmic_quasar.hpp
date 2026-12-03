@@ -881,8 +881,8 @@ public:
 
         if (hi < 0)  return;
 
-        std::vector<double> acc(Ntotal, 0.0);
-        p3d_model->contractDerivTable(H.data(), lo, hi, acc.data());
+        double *acc = GL_CCOV[myomp::getThreadNum()].get();
+        p3d_model->contractDerivTable(H.data(), lo, hi, acc);
         for (int i = 0; i < Ntotal; ++i)
             outbins[i] += norm * acc[i];
         #else
