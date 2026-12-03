@@ -832,7 +832,7 @@ public:
         }
     }
 
-    void setCrossDerivative(
+    double setCrossDerivative(
             const CosmicQuasar *q, const PpDerivativeCache *pp_deriv_cache,
             int ell, int ik, double *ccov
     ) const {
@@ -849,7 +849,7 @@ public:
             double a = chi[i] * chi[i], b = 2.0 * chi[i] * cos_sep;
             for (int j = 0; j < M; ++j) {
                 double r = sqrt(a + (q->chi[j] - b) * q->chi[j]);
-                ccov[j + i * M] = leg * pp_deriv_cache->evaluate(
+                ccov[j + i * M] = pp_deriv_cache->evaluate(
                     ell, r, kedges[ik], kedges[ik + 1]);
             }
         }
@@ -857,6 +857,7 @@ public:
         throw std::runtime_error(
             "CosmicQuasar::setCrossDerivative: Equirectangular projection not implemented yet.");
         #endif
+        return leg;
     }
 
     void multPpDerivative(
@@ -871,9 +872,9 @@ public:
             int imu = i / Nk, ik = i % Nk;
             std::fill_n(out, N, 0.0);
             for (const CosmicQuasar* q : neighbors) {
-                setCrossDerivative(q, pp_deriv_cache, imu, ik, ccov);
+                double leg = setCrossDerivative(q, pp_deriv_cache, imu, ik, ccov);
                 int M = q->N;
-                cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
+                cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0 * leg,
                             ccov, M, q->in, 1, 1.0, out, 1);
             }
             double sum = 0;
