@@ -708,7 +708,7 @@ void ArinyoP3DModel::setupDerivCache(int Nell, int n) {
             );
 
         if (std::any_of(yarr.get(), yarr.get() + NX, [](double x) {return std::isnan(x);}))
-            throw std::runtime_error("NAN in PpDerivativeCache::indefinite_integral_xn_jl");
+            throw std::runtime_error("NAN in ArinyoP3DModel::setupDerivCache");
 
         interp1d_PellDeriv.push_back(
             std::make_unique<DiscreteCubicInterpolation1D>(

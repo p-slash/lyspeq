@@ -866,10 +866,6 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     shrink_factor_for_sqrt = config.getDouble("ShrinkFactorForSqrt");
     CONT_MARG_ENABLED = specifics::CONT_LOGLAM_MARG_ORDER > -1;
     KEEP_MATRICES_IN_MEMORY = config.getInteger("KeepMatricesInMemory") > 0;
-    bins::USE_PAIR_PAIR_DERIVATIVES = config.getInteger("UsePairPairDerivatives") > 0;
-    bins::setBinningFunctions(
-        config.getInteger("PowerSpectrumBinningMethod"),
-        config.getInteger("EstimateKtoNPower"));
 
     if (CONT_MARG_ENABLED && unique_prefix.empty())
         throw std::invalid_argument("Need UniquePrefixTmp when marginalizing.");
@@ -899,7 +895,10 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     p3d_model->calcVarLss(pp_enabled);
     LOG::LOGGER.STD("VarLSS: %.3e.\n", p3d_model->getVarLss());
     logPmodel();
-
+    bins::USE_PAIR_PAIR_DERIVATIVES = config.getInteger("UsePairPairDerivatives") > 0;
+    bins::setBinningFunctions(
+        config.getInteger("PowerSpectrumBinningMethod"),
+        config.getInteger("EstimateKtoNPower"));
 
     _openResultsFile();
 
