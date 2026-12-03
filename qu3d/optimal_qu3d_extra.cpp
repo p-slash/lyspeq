@@ -183,6 +183,12 @@ void Qu3DEstimator::constructInterpsDerivBD() {
     interps1d_deriv_bd.reserve(bins::NUMBER_OF_P_BANDS);
     auto out = std::make_unique<double[]>(Nrp);
 
+    /* Must match the mesh derivative it is subtracted from: with pair-pair
+       derivatives the mesh carries only the long-range part. */
+    const double rl2 = bins::USE_PAIR_PAIR_DERIVATIVES
+        ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
+    auto long_factor = [rl2](double k) { return exp(-k * k * rl2); };
+
     for (int jj = 0; jj < bins::NUMBER_OF_P_BANDS; ++jj) {
         int ell = jj / bins::NUMBER_OF_K_BANDS, ik = jj % bins::NUMBER_OF_K_BANDS;
         double kmin, kmax, dk_integrand;
@@ -217,7 +223,7 @@ void Qu3DEstimator::constructInterpsDerivBD() {
                 kintegrand[q] = integrator.evaluate(
                     0, 1, y,/*epsabs=*/1e-8,/*epsrel=*/1e-5);
                 kintegrand[q] *= kt * kt;  /* / (2 * MY_PI * MY_PI); */
-                kintegrand[q] *= bins::getBinWeight(ik, kt);
+                kintegrand[q] *= bins::getBinWeight(ik, kt) * long_factor(kt);
             }
             out[ir] = trapz(kintegrand.get(), nkpoints, dk_integrand);
             out[ir] /= 2 * MY_PI * MY_PI;

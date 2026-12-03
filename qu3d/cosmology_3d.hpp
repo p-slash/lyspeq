@@ -244,6 +244,9 @@ namespace fidcosmo {
         double getVarLss() const { return _varlss; }
         
         double getRmax() const { return rmax; }
+        /* R_L of the long/short split: P_L = P exp(-k^2 R_L^2),
+           P_S = P (1 - exp(-k^2 R_L^2)). */
+        double getLongScale() const { return rscale_long; }
 
         /* Pair-pair derivative table. With P_2ell(k) = sum_ik theta W_ik(k),
            it stores for every (ell, node, ik)

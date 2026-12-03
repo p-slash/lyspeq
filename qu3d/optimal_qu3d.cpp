@@ -126,10 +126,19 @@ namespace bins {
             getBinWeight = _triangular_binweight;
         }
         if (USE_PAIR_PAIR_DERIVATIVES) {
-            LOG::LOGGER.STD("Caching pair-pair derivatives for %d multipoles and %d k-bands.\n",
-                            NUMBER_OF_MULTIPOLES, NUMBER_OF_K_BANDS);
+            /* Short/long split mirrors the covariance: the pair-pair table
+               carries W(k) (1 - exp(-k^2 R_L^2)) (compact in r, like xi_S),
+               the mesh carries W(k) exp(-k^2 R_L^2). */
+            const double rl = p3d_model->getLongScale();
+            LOG::LOGGER.STD("Caching short-range pair-pair derivatives for %d "
+                            "multipoles and %d k-bands (R_L = %.2f).\n",
+                            NUMBER_OF_MULTIPOLES, NUMBER_OF_K_BANDS, rl);
+            auto shortKernel = [rl](int ik, double k) {
+                double x = k * rl;
+                return getBinWeight(ik, k) * (-std::expm1(-x * x));
+            };
             p3d_model->setupDerivTable(
-                NUMBER_OF_MULTIPOLES, getBinWeight, getBinKnots());
+                NUMBER_OF_MULTIPOLES, shortKernel, getBinKnots());
         }
     }
 
@@ -938,7 +947,10 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     if (CONT_MARG_ENABLED && !end_imm)
         _createRmatFiles(unique_prefix);
     
-    if (config.getInteger("SubtractBDDerivatives") > 0)
+    /* Pair-pair derivatives make the estimator cross-sightline only: the
+       long-range mesh part must have its within-sightline pairs removed. */
+    if ((config.getInteger("SubtractBDDerivatives") > 0)
+            || bins::USE_PAIR_PAIR_DERIVATIVES)
         constructInterpsDerivBD();
 }
 
@@ -1548,6 +1560,10 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
     std::function<double(size_t, size_t)> my_norm = RealField3D::getNormFunc(
         &mesh, other, predeconvolve_cic_window);
 
+    // With pair-pair derivatives, the mesh carries only the long-range part.
+    const double rl2 = bins::USE_PAIR_PAIR_DERIVATIVES
+        ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
+
     const int nmax = bins::NUMBER_OF_P_BANDS;
     #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 4)
     for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
@@ -1564,12 +1580,14 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
             if ((jz == 0) && (jxy == 0))
                 continue;
 
-            double kz = jz * mesh.k_fund[2], kt = sqrt(kz * kz + kperp), mu;
+            double kz = jz * mesh.k_fund[2], kt2 = kz * kz + kperp,
+                   kt = sqrt(kt2), mu;
             if (kt < bins::KBAND_EDGES[0])  continue;
             if (kt >= KMAX_EDGE)  break;
 
             mu = kz / kt;
-            double val = (1.0 + (jz != 0)) * my_norm(jxy, jz) * _spectroWindow2[jz];
+            double val = (1.0 + (jz != 0)) * my_norm(jxy, jz) * _spectroWindow2[jz]
+                         * exp(-kt2 * rl2);
             bins::pellBinningFunction(val, kt, mu, lout);
         }
     }
@@ -1606,13 +1624,15 @@ void Qu3DEstimator::multiplyDerivVectors(
             qso->in[i] *= qso->growth[i];
     }
 
+    /* Mesh part first: it rescales lout and subtracts the within-sightline
+       pairs. With pair-pair derivatives, it is the long-range part only. */
+        multiplyDerivVectorsMesh(lout, other);
+    /* Short-range part between different sightlines. */
     if (bins::USE_PAIR_PAIR_DERIVATIVES) {
         const int nmax = bins::NUMBER_OF_P_BANDS;
         #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 1)
         for (auto &qso : quasars)
             qso->multPpDerivative(p3d_model.get(), lout);
-    } else {
-        multiplyDerivVectorsMesh(lout, other);
     }
 
     if (o2 != nullptr) {
