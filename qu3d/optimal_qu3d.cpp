@@ -109,6 +109,8 @@ namespace bins {
             return iknpower * (1.0 - fabs(kt - kcenter) / DK_BIN);
     }
 
+    std::vector<std::vector<double>> getBinKnots();
+
     void setBinningFunctions(int j, int m_pellkm) {
         BINNING_IS_TOPHAT = j == 0;
         N_KNPELL = m_pellkm;
@@ -124,12 +126,10 @@ namespace bins {
             getBinWeight = _triangular_binweight;
         }
         if (USE_PAIR_PAIR_DERIVATIVES) {
-            if (!BINNING_IS_TOPHAT)
-                throw std::runtime_error(
-                    "Pair-pair derivatives are only implemented for tophat binning.");
             LOG::LOGGER.STD("Caching pair-pair derivatives for %d multipoles and %d k-bands.\n",
                             NUMBER_OF_MULTIPOLES, NUMBER_OF_K_BANDS);
-            p3d_model->setupDerivCache(NUMBER_OF_MULTIPOLES, 2 - N_KNPELL);
+            p3d_model->setupDerivTable(
+                NUMBER_OF_MULTIPOLES, getBinWeight, getBinKnots());
         }
     }
 
@@ -142,6 +142,21 @@ namespace bins {
             kmin = std::max(KBAND_CENTERS[ik] - DK_BIN, KBAND_EDGES[0]);
             kmax = std::min(KBAND_CENTERS[ik] + DK_BIN, KMAX_EDGE);
         }
+    }
+
+    /* Support of each band kernel split where getBinWeight is not smooth:
+       tophat {kmin, kmax}; triangular {kmin, kcenter, kmax}. */
+    std::vector<std::vector<double>> getBinKnots() {
+        std::vector<std::vector<double>> knots(NUMBER_OF_K_BANDS);
+        for (int ik = 0; ik < NUMBER_OF_K_BANDS; ++ik) {
+            double kmin, kmax;
+            getKBinMinMax(ik, kmin, kmax);
+            if (BINNING_IS_TOPHAT)
+                knots[ik] = {kmin, kmax};
+            else
+                knots[ik] = {kmin, KBAND_CENTERS[ik], kmax};
+        }
+        return knots;
     }
 }
 
