@@ -51,7 +51,6 @@ namespace bins {
     bool BINNING_IS_TOPHAT = true, USE_PAIR_PAIR_DERIVATIVES = false;
     std::function<void(double, double, double, double*)> pellBinningFunction;
     std::function<double(int, double)> getBinWeight;
-    std::unique_ptr<PpDerivativeCache> pp_derivative_cache;
     inline double knpower(double k) {
         return N_KNPELL == 0 ? 1.0 : fast_pow(k, N_KNPELL);
     }
@@ -130,8 +129,7 @@ namespace bins {
                     "Pair-pair derivatives are only implemented for tophat binning.");
             LOG::LOGGER.STD("Caching pair-pair derivatives for %d multipoles and %d k-bands.\n",
                             NUMBER_OF_MULTIPOLES, NUMBER_OF_K_BANDS);
-            pp_derivative_cache = std::make_unique<PpDerivativeCache>(
-                NUMBER_OF_MULTIPOLES, 2 - N_KNPELL, NUMBER_OF_K_BANDS, KBAND_EDGES.data());
+            p3d_model->setupDerivCache(NUMBER_OF_MULTIPOLES, 2 - N_KNPELL);
         }
     }
 
@@ -800,22 +798,6 @@ void Qu3DEstimator::_openResultsFile() {
     result_file->write(k_grid, bins::NUMBER_OF_P_BANDS, "K");
     result_file->write(pfid_grid, bins::NUMBER_OF_P_BANDS, "PFID");
     result_file->flush();
-
-    constexpr int N = 100;
-    auto jlk = std::make_unique<double[]>(N * bins::NUMBER_OF_P_BANDS + N);
-    double dr = radius / N;
-    for (int j = 0; j < N; ++j)
-        jlk[j] = dr * j;
-    for (int imu = 0; imu < bins::NUMBER_OF_MULTIPOLES; ++imu) {
-        for (int ik = 0; ik < bins::NUMBER_OF_K_BANDS; ++ik) {
-            size_t i = ik + bins::NUMBER_OF_K_BANDS * imu;
-            for (int j = 0; j < N; ++j)
-                jlk[j + (i + 1) * N] = bins::pp_derivative_cache->evaluate(
-                    imu, jlk[j], bins::KBAND_EDGES[ik], bins::KBAND_EDGES[ik + 1]);
-        }
-    }
-    result_file->write(jlk.get(), N * bins::NUMBER_OF_P_BANDS, "PpDerivCache", N);
-     result_file->flush();
     std::fill_n(k_grid, bins::NUMBER_OF_P_BANDS, 0);
     std::fill_n(pfid_grid, bins::NUMBER_OF_P_BANDS, 0);
 }
@@ -1613,7 +1595,7 @@ void Qu3DEstimator::multiplyDerivVectors(
     if (bins::USE_PAIR_PAIR_DERIVATIVES) {
         #pragma omp parallel for schedule(dynamic, 4)
         for (auto &qso : quasars)
-            qso->multPpDerivative(bins::pp_derivative_cache.get(), lout);
+            qso->multPpDerivative(p3d_model.get(), lout);
     } else {
         multiplyDerivVectorsMesh(lout, other);
     }

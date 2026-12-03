@@ -833,10 +833,10 @@ public:
     }
 
     void setCrossDerivative(
-            const CosmicQuasar *q, const PpDerivativeCache *pp_deriv_cache,
+            const CosmicQuasar *q, const fidcosmo::ArinyoP3DModel *p3d_model,
             int ell, int ik, double *ccov
     ) const {
-        static const double *kedges = pp_deriv_cache->kedges;
+        static const double *kedges = bins::KBAND_EDGES.data();
         int M = q->N;
 
         #ifdef USE_SPHERICAL_DIST
@@ -851,7 +851,7 @@ public:
                       rz = fabsf(q->chi[j] - chi[i]) * cos_half,
                       mu = rz / r;
                 assert(std::isfinite(r) && std::isfinite(mu));
-                ccov[j + i * M] = legendre(2 * ell, mu) * pp_deriv_cache->evaluate(
+                ccov[j + i * M] = legendre(2 * ell, mu) * p3d_model->evalDerivative(
                     ell, r, kedges[ik], kedges[ik + 1]);
             }
         }
@@ -862,11 +862,11 @@ public:
     }
 
     void multPpDerivative(
-            const PpDerivativeCache *pp_deriv_cache, double *outbins
+            const fidcosmo::ArinyoP3DModel *p3d_model, double *outbins
     ) {
         double *ccov = GL_CCOV[myomp::getThreadNum()].get();
-        static const int Ntotal = pp_deriv_cache->Ntotal;
-        static const int Nk = pp_deriv_cache->Nk;
+        static const int Ntotal = p3d_model->getNtotal();
+        static const int Nk = p3d_model->getNk();
         static constexpr double norm = 1.0 / (2.0 * MY_PI * MY_PI);
 
         /* Multiply others */
@@ -874,7 +874,7 @@ public:
             int imu = i / Nk, ik = i % Nk;
             std::fill_n(out, N, 0.0);
             for (const CosmicQuasar* q : neighbors) {
-                setCrossDerivative(q, pp_deriv_cache, imu, ik, ccov);
+                setCrossDerivative(q, p3d_model, imu, ik, ccov);
                 int M = q->N;
                 cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
                             ccov, M, q->in, 1, 1.0, out, 1);

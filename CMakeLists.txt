@@ -141,7 +141,6 @@ target_link_libraries(AllObjLibs INTERFACE
 
 add_library(Qu3dObjLibs OBJECT
     qu3d/optimal_qu3d.cpp qu3d/cosmology_3d.cpp
-    qu3d/pp_derivative_cache.cpp
     mathtools/real_field.cpp mathtools/real_field_3d.cpp
     mathtools/matrix_helper.cpp mathtools/interpolation.cpp
     mathtools/interpolation_2d.cpp mathtools/discrete_interpolation.cpp
