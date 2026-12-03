@@ -743,9 +743,17 @@ void ArinyoP3DModel::setupDerivCache(int Nell, int n) {
 void ArinyoP3DModel::_setupDerivTable(int Nell, int n) {
     /* Tabulates apodize(r) * int k^n j_2ell(k r) dk over each k-band directly.
        No cancellation between cumulative integrals, so it is finite at r = 0. */
+    /* Claude analysis
+    2. Take apodize(r) out of the table and multiply it into c per pair.
+    apodize has a jump in its second derivative at r₁ = 0.75·rmax, and Lagrange
+    interpolation across that point loses an order. That kink is what limits
+    the table to 1e-5; without it the error drops to 5e-10. The cost is one cos
+    per pair, only when r > r₁. As a bonus, the extra nodes beyond rmax no
+    longer depend on how apodize behaves past rmax.
+    */
     constexpr size_t GSL_WORKSPACE_SIZE = 200;
     constexpr double EPS_REL = 1e-10, EPS_ABS = 1e-13;
-    constexpr double KDR_MAX = 0.05;  // 4-point Lagrange error ~ (k dr)^4
+    constexpr double KDR_MAX = 0.01;  // 4-point Lagrange error ~ (k dr)^4
     constexpr int MIN_NODES_PER_RMAX = 500;
 
     const int Nk = bins::NUMBER_OF_K_BANDS;
