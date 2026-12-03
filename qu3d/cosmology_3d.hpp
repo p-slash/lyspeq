@@ -248,6 +248,29 @@ namespace fidcosmo {
                    y2 = interp1d_PellDeriv[ell]->evaluate(x2);
             return apodize(r) * (y2 - y1) / fast_pow(r, _n_deriv + 1);
         }
+        double getRmax() const { return rmax; }
+        /* Adds coef * (-1)^ell * P_2ell(mu) * evalDerivative(ell, r, k_i, k_i+1)
+           to acc[ell * Nk + ik] for all bins. Computes everything that does
+           not depend on the k-bin (apodization, 1 / r^(n+1), Legendre) once
+           and evaluates each shared k-edge once. y is scratch of size Nk + 1. */
+        void accumulateDerivative(
+                float r, double mu, double coef, double *acc
+        ) const {
+            static const int Nell = interp1d_PellDeriv.size(), Nk = getNk();
+            const double *kedges = bins::KBAND_EDGES.data();
+            static auto y = std::make_unique<double[]>(Nk + 1);
+            const double pref = coef * apodize(r) / fast_pow(r, _n_deriv + 1);
+            for (int ell = 0; ell < Nell; ++ell) {
+                const auto *spl = interp1d_PellDeriv[ell].get();
+                for (int m = 0; m <= Nk; ++m)
+                    y[m] = spl->evaluate(kedges[m] * r);
+                double w = pref * legendre(2 * ell, mu);
+                if (ell % 2 == 1)  w = -w;
+                double *a = acc + ell * Nk;
+                for (int ik = 0; ik < Nk; ++ik)
+                    a[ik] += w * (y[ik + 1] - y[ik]);
+            }
+        }
         int getNell() const { return interp1d_PellDeriv.size(); }
         int getNtotal() const { return interp1d_PellDeriv.size() * bins::NUMBER_OF_K_BANDS; }
         int getNk() const { return bins::NUMBER_OF_K_BANDS; }

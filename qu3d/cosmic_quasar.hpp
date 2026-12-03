@@ -864,28 +864,42 @@ public:
     void multPpDerivative(
             const fidcosmo::ArinyoP3DModel *p3d_model, double *outbins
     ) {
-        double *ccov = GL_CCOV[myomp::getThreadNum()].get();
-        static const int Ntotal = p3d_model->getNtotal();
-        static const int Nk = p3d_model->getNk();
-        static constexpr double norm = 1.0 / (2.0 * MY_PI * MY_PI);
+        #ifdef USE_SPHERICAL_DIST
+        const int Ntotal = p3d_model->getNtotal();
+        const int Nk = p3d_model->getNk();
+        // Factor 2 accounts for the symmetric (q, this) pairs.
+        constexpr double norm = 2.0 / (2.0 * MY_PI * MY_PI);
+        const float rmax = p3d_model->getRmax();
+        static auto acc = std::make_unique<double[]>(Ntotal);
 
-        /* Multiply others */
-        for (int i = 0; i < Ntotal; ++i) {
-            int imu = i / Nk, ik = i % Nk;
-            std::fill_n(out, N, 0.0);
-            for (const CosmicQuasar* q : neighbors) {
-                setCrossDerivative(q, p3d_model, imu, ik, ccov);
-                int M = q->N;
-                cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
-                            ccov, M, q->in, 1, 1.0, out, 1);
+        std::fill_n(acc.get(), Ntotal, 0.0);
+
+        for (const CosmicQuasar* q : neighbors) {
+            float cos_sep = vec.cos_angle(q->vec),
+                  sin_half2 = std::max(0.0f, (1.0f - cos_sep) / 2.0f),
+                  cos_half = sqrtf((1.0f + cos_sep) / 2.0f);
+            int M = q->N;
+
+            for (int i = 0; i < N; ++i) {
+                float a = 4.0f * sin_half2 * chi[i];
+                for (int j = 0; j < M; ++j) {
+                    float dchi = q->chi[j] - chi[i];
+                    float r = sqrtf(dchi * dchi + a * q->chi[j]) + 1e-10f;
+                    if (r >= rmax)  continue;
+
+                    float mu = fabsf(dchi) * cos_half / r;
+                    p3d_model->accumulateDerivative(
+                        r, mu, in[i] * q->in[j], acc.get());
+                }
             }
-            double sum = 0;
-            #pragma omp simd reduction(+:sum)
-            for (int j = 0; j < N; ++j)
-                sum += out[j] * in[j];
-            if (imu % 2 == 1)  sum = -sum;
-            outbins[i] += sum * norm;
         }
+
+        for (int i = 0; i < Ntotal; ++i)
+            outbins[i] += norm * acc[i];
+        #else
+        throw std::runtime_error(
+            "CosmicQuasar::multPpDerivative: Equirectangular projection not implemented yet.");
+        #endif
     }
 
     static void allocCcov(size_t size) {
