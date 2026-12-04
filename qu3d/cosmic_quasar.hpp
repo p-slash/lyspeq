@@ -19,6 +19,7 @@
 
 #include "qu3d/cosmology_3d.hpp"
 #include "qu3d/contmarg_file.hpp"
+#include "qu3d/neighbor_search.hpp"
 
 // The shift of RA to have continous regions in the sky (for eBOSS: 1.0)
 constexpr double ra_shift = 0.0;
@@ -551,83 +552,59 @@ public:
             min_x_idx = std::min(
                 min_x_idx, size_t(round(r[3 * i] / mesh.dx[0])));
     }
+
+    /* True if q is a neighbour: at least one pixel pair closer than
+       sqrt(radius2). Optionally removes pairs with low overlap or suspected
+       identical objects (both off by default). The correct way to tackle
+       identical objects would be to coadd them, which is left for later.
+       Symmetric in (this, q). */
+    bool isNeighbor(
+            const CosmicQuasar *q, double radius2, double radial,
             float ratio=0.1, double sep_arcsec=20.0,
             float dist_Mpch=40.0, bool remove_low_overlap=false,
             bool remove_identicals=false
-    ) {
-        /* Removes neighbors with low overlap and self. Also removes neighbors
-        that are suspected be identical. Correct way to tackle identical
-        objects would be to coadd them, but this is hard and left for later.
-        */
-        /* Removes self from neighbors. Self will be treated specially. */
-        neighbors.erase(this);
+    ) const {
+        if (q == this)  return false;
 
         if (remove_identicals) {
-            auto isSameQuasar = [this, &sep_arcsec, &dist_Mpch](
-                    const CosmicQuasar* const &q
-            ) {
-                double sep = acos(vec.cos_angle(q->vec)) * 3600.0 * 180.0 / MY_PI;
-
-                double delta_dis = fabs(_quasar_dist - q->_quasar_dist);
-                return (sep < sep_arcsec) && (delta_dis < dist_Mpch);
-            };
-
-            std::erase_if(neighbors, isSameQuasar);
+            double sep = acos(vec.cos_angle(q->vec)) * 3600.0 * 180.0 / MY_PI;
+            double delta_dis = fabs(_quasar_dist - q->_quasar_dist);
+            if ((sep < sep_arcsec) && (delta_dis < dist_Mpch))
+                return false;
         }
 
-        auto lowOverlap =
-            [this, &radius2, &radial, &ratio, &remove_low_overlap](
-                const CosmicQuasar* const &q
-        ) {
-            int M = q->N, ninc_i = 0, ninc_j = 0;
-            std::set<int> jdxs;
+        const int M = q->N;
+        #ifdef USE_SPHERICAL_DIST
+            const double cos_sep = vec.cos_angle(q->vec);
+            if (!remove_low_overlap)
+                return nbrsearch::isNeighborSpherical(
+                    chi.get(), N, q->chi.get(), M,
+                    cos_sep, radius2);
 
-            #ifdef USE_SPHERICAL_DIST
-                double cos_sep_m1 = vec.cos_angle(q->vec);
-                cos_sep_m1 = 2.0 * (1.0 - cos_sep_m1);
-            #else
-                double ddec = vec.theta - q->vec.theta,
-                       dra = vec.phi - q->vec.phi;
-                double rperp2 = radial * radial * (ddec * ddec + dra * dra);
-                if (rperp2 > radius2)
-                    return true;
-                float rz_max = sqrt(radius2 - rperp2);
-            #endif
+            const double cos_sep_m1 = 2.0 * (1.0 - cos_sep);
+            auto within = [&](int i, int j) {
+                return nbrsearch::r2Spherical(chi[i], q->chi[j], cos_sep_m1) <= radius2;
+            };
+        #else
+            double ddec = vec.theta - q->vec.theta,
+                   dra = vec.phi - q->vec.phi;
+            double rperp2 = radial * radial * (ddec * ddec + dra * dra);
+            if (rperp2 > radius2)
+                return false;
+            const float rz_max = sqrt(radius2 - rperp2);
+            if (!remove_low_overlap)
+                return nbrsearch::anyPairWithinLos(
+                    r.get() + 2, N, q->r.get() + 2, M, rz_max);
 
-            for (int i = 0; i < N; ++i) {
-                bool _in_i = false;
-                for (int j = 0; j < M; ++j) {
-                    #ifdef USE_SPHERICAL_DIST
-                        double dChi = chi[i] - q->chi[j],
-                               eChi = chi[i] * q->chi[j];
-                        double r2 = eChi * (dChi * dChi / eChi + cos_sep_m1);
+            auto within = [&](int i, int j) {
+                return fabsf(q->r[3 * j + 2] - r[3 * i + 2]) < rz_max;
+            };
+        #endif
 
-                        if (r2 <= radius2) {
-                            jdxs.insert(j);
-                            _in_i = true;
-                        }
-                    #else
-                        float rz = fabsf(q->r[3 * j + 2] - r[3 * i + 2]);
-                        if (rz < rz_max) {
-                            jdxs.insert(j);
-                            _in_i = true;
-                        }
-                    #endif
-                }
-
-                if (_in_i)
-                    ++ninc_i;
-            }
-
-            ninc_j = jdxs.size();
-            bool low_overlap = remove_low_overlap;
-            low_overlap &= ninc_i < (N * ratio) || ninc_j < (M * ratio);
-            low_overlap |= ninc_i == 0;
-
-            return low_overlap;
-        };
-
-        std::erase_if(neighbors, lowOverlap);
+        int ninc_i = 0, ninc_j = 0;
+        nbrsearch::overlapCounts(N, M, within, ninc_i, ninc_j);
+        if (ninc_i == 0)  return false;
+        return !((ninc_i < (N * ratio)) || (ninc_j < (M * ratio)));
     }
 
     void constructMarginalization(int order) {
