@@ -50,6 +50,10 @@ namespace bins {
     double DK_BIN = 0;
     bool BINNING_IS_TOPHAT = true, USE_PAIR_PAIR_DERIVATIVES = false;
     std::function<void(double, double, double, double*)> pellBinningFunction;
+    /* Same as pellBinningFunction, but takes the per-multipole values
+       val_ell[ell] (i.e. val * L_2ell already applied). Used by the Yamamoto
+       estimator, where the Legendre weight depends on the line of sight. */
+    std::function<void(const double*, double, double*)> pellBinningEllFunction;
     std::function<double(int, double)> getBinWeight;
     inline double knpower(double k) {
         return N_KNPELL == 0 ? 1.0 : fast_pow(k, N_KNPELL);
@@ -86,6 +90,30 @@ namespace bins {
         }
     }
 
+    void _tophat_binning_ell(const double *val_ell, double kt, double *output) {
+        int ik = (kt - KBAND_EDGES[0]) / DK_BIN;
+        double ikn = 1.0 / knpower(kt);
+        for (int ell = 0; ell < NUMBER_OF_MULTIPOLES; ++ell)
+            output[ik + ell * NUMBER_OF_K_BANDS] += val_ell[ell] * ikn;
+    }
+
+    void _triangular_binning_ell(const double *val_ell, double kt, double *output) {
+        int ik = (kt - KBAND_EDGES[0]) / DK_BIN, ik2;
+        if (kt > KBAND_CENTERS[ik])
+            ik2 = std::min(NUMBER_OF_K_BANDS - 1, ik + 1);
+        else
+            ik2 = std::max(0, ik - 1);
+
+        double bin2_weight = fabs(kt - KBAND_CENTERS[ik]) / DK_BIN,
+               bin1_weight = 1.0 - bin2_weight,
+               ikn = 1.0 / knpower(kt);
+        for (int ell = 0; ell < NUMBER_OF_MULTIPOLES; ++ell) {
+            double v = val_ell[ell] * ikn;
+            output[ik  + ell * NUMBER_OF_K_BANDS] += v * bin1_weight;
+            output[ik2 + ell * NUMBER_OF_K_BANDS] += v * bin2_weight;
+        }
+    }
+
     double _tophat_binweight(int ik, double kt) {
         const double kcenter = KBAND_CENTERS[ik];
         double t = fabs(kt - kcenter);
@@ -119,10 +147,12 @@ namespace bins {
                         BINNING_IS_TOPHAT ? "tophat" : "triangular", N_KNPELL);
         if (BINNING_IS_TOPHAT) {
             pellBinningFunction = _tophat_binning;
+            pellBinningEllFunction = _tophat_binning_ell;
             getBinWeight = _tophat_binweight;
         }
         else {
             pellBinningFunction = _triangular_binning;
+            pellBinningEllFunction = _triangular_binning_ell;
             getBinWeight = _triangular_binweight;
         }
         if (USE_PAIR_PAIR_DERIVATIVES) {
@@ -924,6 +954,20 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
         config.getInteger("PowerSpectrumBinningMethod"),
         config.getInteger("EstimateKtoNPower"));
 
+    use_yamamoto = config.getInteger("UseYamamotoDerivatives") > 0;
+    #ifndef USE_SPHERICAL_DIST
+    if (use_yamamoto) {
+        LOG::LOGGER.STD("UseYamamotoDerivatives is ignored: the equirectangular "
+                        "projection already has the line of sight along z.\n");
+        use_yamamoto = false;
+    }
+    #endif
+    if (use_yamamoto) {
+        yamamoto = std::make_unique<YamamotoBianchi>(bins::NUMBER_OF_MULTIPOLES);
+        LOG::LOGGER.STD("Using Yamamoto (local line-of-sight) derivatives on the "
+                        "mesh with %d Cartesian moments.\n", yamamoto->size());
+    }
+
     _openResultsFile();
 
     if (use_tsc_interpolation)
@@ -995,6 +1039,25 @@ void Qu3DEstimator::reverseInterpolateIsig(RealField3D &m) {
     for (const auto &qso : quasars) {
         for (int i = 0; i < qso->N; ++i)
             m.reverseInterpolate(qso->r.get() + 3 * i, qso->in_isig[i]);
+    }
+
+    dt = mytime::timer.getTime() - dt;
+    ++timings["rInterp"].first;
+    timings["rInterp"].second += dt;
+}
+
+
+void Qu3DEstimator::reverseInterpolateLosYamamoto(RealField3D &m, int a) {
+    /* Every pixel of a quasar shares its line of sight, which is the
+       quasar's unit vector (observer at the origin before the mesh shift). */
+    double dt = mytime::timer.getTime();
+    m.zero_field_x();
+
+    #pragma omp parallel for num_threads(RINTERP_NTHREADS)
+    for (const auto &qso : quasars) {
+        const double w = yamamoto->losWeight(a, qso->vec.r);
+        for (int i = 0; i < qso->N; ++i)
+            m.reverseInterpolate(qso->r.get() + 3 * i, w * qso->in[i]);
     }
 
     dt = mytime::timer.getTime() - dt;
@@ -1598,6 +1661,101 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
         subtractDerivBD(lout);
 }
 
+void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
+    /* d_{ell,a} = sum_k W_a(k) Re[y(k)* F_2ell(k)] / V, where
+       F_2ell(k) = sum_alpha g_{ell,alpha}(k^) FFT[x^alpha y] is the Yamamoto
+       transform with each pixel's line of sight (see YamamotoBianchi).
+       Assumes lout is filled with zeros. */
+    static size_t
+    mesh_kz_max = std::min(
+        size_t(ceil(KMAX_EDGE / mesh.k_fund[2])), mesh.ngrid_kz),
+    mesh_kz_min = ceil(specifics::MIN_KZ / mesh.k_fund[2]);
+
+    /* The spectrograph window is kept along the mesh z axis (the centroid
+       line of sight). The long-range factor suppresses the scales where
+       the difference matters. */
+    static auto _spectroWindow2 = [this]() {
+        auto ptr = std::make_unique<double[]>(mesh.ngrid_kz);
+        for (size_t i = 0; i < mesh.ngrid_kz; ++i)
+            ptr[i] = p3d_model->getSpectroWindow2(i * mesh.k_fund[2]);
+        return ptr;
+    }();
+
+    if (!mesh_ya) {
+        LOG::LOGGER.STD("Constructing another mesh for Yamamoto moments.\n");
+        mesh_ya.copy(mesh);
+        mesh_ya.construct(INPLACE_FFT);
+    }
+
+    /* y(k) */
+    reverseInterpolate(mesh);
+    mesh.rawFftX2K();
+
+    const double rl2 = bins::USE_PAIR_PAIR_DERIVATIVES
+        ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
+    const int nmax = bins::NUMBER_OF_P_BANDS, nell = bins::NUMBER_OF_MULTIPOLES,
+              D = yamamoto->degree();
+
+    for (int a = 0; a < yamamoto->size(); ++a) {
+        /* FFT[x^alpha y] */
+        reverseInterpolateLosYamamoto(mesh_ya, a);
+        mesh_ya.rawFftX2K();
+
+        #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 4)
+        for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
+            double kx, ky;
+            double kperp = mesh.getKperpFromIperp(jxy, kx, ky);
+
+            if ((fabs(kx) < specifics::MIN_KPERP) || (fabs(ky) < specifics::MIN_KPERP))
+                continue;
+            if (kperp >= KMAX_EDGE)
+                continue;
+
+            const double kperp2 = kperp * kperp;
+            const size_t jj = mesh.ngrid_kz * jxy;
+            double kpow[3][13], g[YamamotoBianchi::MAX_DEGREE / 2 + 1],
+                   val_ell[YamamotoBianchi::MAX_DEGREE / 2 + 1];
+
+            for (size_t jz = mesh_kz_min; jz < mesh_kz_max; ++jz) {
+                if ((jz == 0) && (jxy == 0))
+                    continue;
+
+                double kz = jz * mesh.k_fund[2], k2 = kz * kz + kperp2,
+                       kt = sqrt(k2);
+                if (kt < bins::KBAND_EDGES[0])  continue;
+                if (kt >= KMAX_EDGE)  break;
+
+                // Re[y(k)* G_alpha(k)]; even moments make it symmetric in k.
+                double cross = mesh.field_k[jj + jz].real() * mesh_ya.field_k[jj + jz].real()
+                               + mesh.field_k[jj + jz].imag() * mesh_ya.field_k[jj + jz].imag();
+                if (predeconvolve_cic_window)
+                    cross *= mesh.iasgn_window_xy2[jxy] * mesh.iasgn_window_z2[jz];
+
+                double val = (1.0 + (jz != 0)) * cross * _spectroWindow2[jz]
+                             * exp(-k2 * rl2);
+
+                const double khat[3] = {kx / kt, ky / kt, kz / kt};
+                for (int c = 0; c < 3; ++c) {
+                    kpow[c][0] = 1;
+                    for (int p = 1; p <= D; ++p)
+                        kpow[c][p] = kpow[c][p - 1] * khat[c];
+                }
+
+                yamamoto->kWeights(a, kpow, g);
+                for (int ell = 0; ell < nell; ++ell)
+                    val_ell[ell] = val * g[ell];
+                bins::pellBinningEllFunction(val_ell, kt, lout);
+            }
+        }
+    }
+
+    cblas_dscal(bins::NUMBER_OF_P_BANDS, mesh.invtotalvol, lout, 1);
+
+    if (!interps1d_deriv_bd.empty())
+        subtractDerivBD(lout);
+}
+
+
 void Qu3DEstimator::multiplyDerivVectors(
         double *o1, double *o2, double *lout, const RealField3D *other
 ) {
@@ -1626,7 +1784,17 @@ void Qu3DEstimator::multiplyDerivVectors(
 
     /* Mesh part first: it rescales lout and subtracts the within-sightline
        pairs. With pair-pair derivatives, it is the long-range part only. */
+    if (use_yamamoto) {
+        if (other != nullptr)
+            throw std::runtime_error(
+                "Yamamoto derivatives are not implemented for bilinear "
+                "(other != nullptr) products.");
+        multiplyDerivVectorsMeshYamamoto(lout);
+    }
+    else {
         multiplyDerivVectorsMesh(lout, other);
+    }
+
     /* Short-range part between different sightlines. */
     if (bins::USE_PAIR_PAIR_DERIVATIVES) {
         const int nmax = bins::NUMBER_OF_P_BANDS;

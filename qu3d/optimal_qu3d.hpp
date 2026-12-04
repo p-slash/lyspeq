@@ -10,6 +10,7 @@
 #include "io/config_file.hpp"
 #include "qu3d/cosmic_quasar.hpp"
 #include "qu3d/qu3d_file.hpp"
+#include "qu3d/yamamoto_bianchi.hpp"
 
 /**
  * Default configuration parameters for Qu3DEstimator.
@@ -79,7 +80,7 @@ const config_map qu3d_default_parameters ({
     {"DeconvolveCICWindow", "-1"}, {"MixtureFactorForAs", "1.0"},
     {"ReverseInterpolationThreadNum", "3"}, {"KeepMatricesInMemory", "0"},
     {"PowerSpectrumBinningMethod", "1"}, {"EstimateKtoNPower", "2"},
-    {"UsePairPairDerivatives", "-1"}
+    {"UsePairPairDerivatives", "-1"}, {"UseYamamotoDerivatives", "-1"}
 });
 
 
@@ -88,6 +89,9 @@ class Qu3DEstimator
     ConfigFile &config;
 
     bool pp_enabled, absolute_tolerance, predeconvolve_cic_window;
+    /* Local line-of-sight (Yamamoto) multipoles on the mesh, computed with
+       Cartesian moments (Bianchi et al. 2015). Spherical coordinates only. */
+    bool use_yamamoto = false;
     int max_conj_grad_steps, max_monte_carlos, pade_order;
     double tolerance, mc_tol, radius, rscale_factor, effective_chi;
     double shrink_factor_for_sqrt, mixture_factor_for_as;
@@ -100,7 +104,8 @@ class Qu3DEstimator
     std::unique_ptr<ioh::Qu3dFile> result_file;
 
     std::vector<MyRNG> rngs;
-    RealField3D mesh, mesh_rnd, mesh_fh;
+    RealField3D mesh, mesh_rnd, mesh_fh, mesh_ya;
+    std::unique_ptr<YamamotoBianchi> yamamoto;
     std::vector<
         std::unique_ptr<DiscreteCubicInterpolation1D>
     > interps1d_deriv_bd;
@@ -208,6 +213,9 @@ public:
         double *o1, double *o2,
         double *lout=nullptr, const RealField3D *other=nullptr
     );
+    /* Same as multiplyDerivVectorsMesh with the Legendre weight evaluated
+       with each pixel's own line of sight: P_2ell(k^ . x^). */
+    void multiplyDerivVectorsMeshYamamoto(double *lout);
     void subtractDerivBD(double *mesh_estimate);
 
     /* Reverse interopates qso->in onto the mesh */
@@ -216,6 +224,8 @@ public:
     void reverseInterpolateZ(RealField3D &m);
     /* Reverse interopates qso->in x qso->isig onto the mesh */
     void reverseInterpolateIsig(RealField3D &m);
+    /* Reverse interpolates qso->in times x^alpha_a (Yamamoto moment a) */
+    void reverseInterpolateLosYamamoto(RealField3D &m, int a);
     /* Returns -1 for zero-curvature check */
     double updateY(double residual_norm2, bool check_curvature=false);
     /* Uses qso->y.get() as input to updateYMatrixVectorFunction. 
