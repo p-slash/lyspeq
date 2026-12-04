@@ -52,8 +52,9 @@ public:
                               sod_cinv_eta, growth;
     std::unique_ptr<double[]> _rrmat, _icov;
 
-    std::set<size_t> grid_indices;
-    std::set<const CosmicQuasar*, CompareCosmicQuasarPtr<CosmicQuasar>> neighbors;
+    /* Neighbours q with q->qFile->id < qFile->id (each pair is stored once),
+       sorted by id so that sums over neighbours are deterministic. */
+    std::vector<const CosmicQuasar*> neighbors;
     size_t min_x_idx;
 
     CosmicQuasar(const qio::PiccaFile *pf, int hdunum) {
@@ -544,33 +545,12 @@ public:
     }
 
     void findGridPoints(const RealField3D &mesh) {
+        /* Only the minimum x index is kept; it orders quasars for locality. */
         min_x_idx = round(r[0] / mesh.dx[0]);
-        for (int i = 0; i < N; ++i) {
+        for (int i = 0; i < N; ++i)
             min_x_idx = std::min(
                 min_x_idx, size_t(round(r[3 * i] / mesh.dx[0])));
-            grid_indices.insert(mesh.getNgpIndex(r.get() + 3 * i));
-        }
     }
-
-    std::set<size_t> findNeighborPixels(
-            const RealField3D &mesh, double radius
-    ) {
-        std::vector<size_t> neighboring_pixels;
-        for (const size_t &i : grid_indices) {
-            auto other = mesh.findNeighboringPixels(i, radius);
-            neighboring_pixels.reserve(neighboring_pixels.size() + other.size());
-            std::move(other.begin(), other.end(),
-                      std::back_inserter(neighboring_pixels));
-            other.clear();
-        }
-
-        std::set<size_t> unique_neighboring_pixels(
-            neighboring_pixels.begin(), neighboring_pixels.end());
-        return unique_neighboring_pixels;
-    }
-
-    void trimNeighbors(
-            double radius2, double radial,
             float ratio=0.1, double sep_arcsec=20.0,
             float dist_Mpch=40.0, bool remove_low_overlap=false,
             bool remove_identicals=false
