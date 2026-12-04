@@ -1,4 +1,5 @@
 #include <unordered_map>
+#include <sys/resource.h>
 
 #include <gsl/gsl_errno.h>
 
@@ -35,7 +36,16 @@ std::unordered_map<std::string, std::pair<int, double>> timings{
 };
 
 /* Internal variables */
-std::unordered_map<size_t, std::vector<const CosmicQuasar*>> idx_quasar_map;
+/* Peak resident set size of this process in MB. */
+double peakRssMB() {
+    struct rusage usage;
+    getrusage(RUSAGE_SELF, &usage);
+    #ifdef __APPLE__
+    return usage.ru_maxrss / (1024.0 * 1024.0);  // bytes
+    #else
+    return usage.ru_maxrss / 1024.0;  // kilobytes
+    #endif
+}
 
 const fidcosmo::FlatLCDM *cosmo;
 std::unique_ptr<fidcosmo::ArinyoP3DModel> p3d_model;
@@ -255,6 +265,7 @@ void logTimings() {
         LOG::LOGGER.STD(
             "%s: %.2e mins / %d calls\n",
             key.c_str(), value.second, value.first);
+    LOG::LOGGER.STD("Peak RSS: %.0f MB\n", peakRssMB());
 }
 
 
@@ -594,80 +605,83 @@ void Qu3DEstimator::_constructMap() {
             return q1->min_x_idx < q2->min_x_idx; }
     );
 
-    for (const auto &qso : quasars)
-        for (const auto &i : qso->grid_indices)
-            idx_quasar_map[i].push_back(qso.get());
-
     t1 = mytime::timer.getTime();
-    LOG::LOGGER.STD("Appending map took %.2f m.\n", t1 - t2);
+    LOG::LOGGER.STD("Sorting took %.2f m. Peak RSS: %.0f MB.\n",
+                    t1 - t2, peakRssMB());
 }
 
 
 void Qu3DEstimator::_findNeighbors() {
-    /* Assumes radius is multiplied by factor. */
+    /* Assumes radius is multiplied by factor. Finds, for each quasar, the
+       quasars with a lower TARGETID that have at least one pixel pair
+       closer than radius. Each pair is stored once.
+
+       1. Bucket sightline directions on a sky grid. Two pixels at chi1, chi2
+          separated by angle theta satisfy r >= 2 chi_min sin(theta / 2), so
+          only directions with chord <= radius / chi_min can be neighbours
+          (equirectangular: angular separation <= radius / radial).
+       2. Exact pixel-pair test with early exit (CosmicQuasar::isNeighbor). */
     double t1 = mytime::timer.getTime(), t2 = 0;
-    double radius2 = radius * radius;
+    const double radius2 = radius * radius;
+    const int nq = quasars.size();
 
-    #pragma omp parallel for schedule(dynamic, 4)
-    for (auto &qso : quasars) {
-        auto neighboring_pixels = qso->findNeighborPixels(mesh, radius);
-
-        for (const size_t &ipix : neighboring_pixels) {
-            auto kumap_itr = idx_quasar_map.find(ipix);
-
-            if (kumap_itr == idx_quasar_map.end())
-                continue;
-
-            qso->neighbors.insert(
-                kumap_itr->second.cbegin(), kumap_itr->second.cend());
-        }
-
-        /* Check if self is in. Should be.
-        long id = qso->qFile->id;
-        const auto it = std::find_if(
-            qso->neighbors.cbegin(), qso->neighbors.cend(),
-            [&id](const auto &q) { return id == q->qFile->id; }
-        );
-
-        if (it == qso->neighbors.cend())
-            LOG::LOGGER.STD("Self not in\n");
-        if (qso->neighbors.contains(qso.get()))
-            LOG::LOGGER.STD("Self is in\n"); */
-
-        qso->trimNeighbors(radius2, effective_chi);
+    std::vector<std::array<double, 3>> pts(nq);
+    double chi_min = std::numeric_limits<double>::max();
+    #pragma omp parallel for reduction(min:chi_min)
+    for (int i = 0; i < nq; ++i) {
+        CosmicQuasar *qso = quasars[i].get();
+        if (qso->N > 0)
+            chi_min = std::min(chi_min, double(
+                *std::min_element(qso->chi.get(), qso->chi.get() + qso->N)));
+        #ifdef USE_SPHERICAL_DIST
+        pts[i] = {qso->vec.r[0], qso->vec.r[1], qso->vec.r[2]};
+        #else
+        pts[i] = {qso->vec.phi, qso->vec.theta, 0};
+        #endif
     }
 
-    // symmetrize neighbors. Should not erase anything.
-    double mean_num_neighbors = 0;
-    for (auto &qso : quasars) {
-        CosmicQuasar* qso_ptr = qso.get();
-        int num_erased = std::erase_if(
-            qso->neighbors, [&qso_ptr](const CosmicQuasar* const &q) {
-                return !q->neighbors.contains(qso_ptr);
+    #ifdef USE_SPHERICAL_DIST
+    const double cell_size = radius / chi_min;
+    #else
+    const double cell_size = radius / effective_chi;
+    #endif
+    nbrsearch::SkyGrid grid(pts, cell_size);
+
+    t2 = mytime::timer.getTime();
+    LOG::LOGGER.STD("  Sky grid with %zu cells (cell size %.3e) took %.2f m.\n",
+                    grid.numCells(), cell_size, t2 - t1);
+
+    size_t num_candidates = 0, num_pairs = 0;
+    #pragma omp parallel for schedule(dynamic, 4) \
+                             reduction(+:num_candidates, num_pairs)
+    for (int i = 0; i < nq; ++i) {
+        CosmicQuasar *qso = quasars[i].get();
+        const long id = qso->qFile->id;
+        std::vector<const CosmicQuasar*> nbrs;
+
+        grid.forEachNear(pts[i], [&](int j) {
+            const CosmicQuasar *q = quasars[j].get();
+            if (q->qFile->id >= id)  return;
+            ++num_candidates;
+            if (qso->isNeighbor(q, radius2, effective_chi))
+                nbrs.push_back(q);
         });
 
-        if (num_erased > 0)  LOG::LOGGER.STD("WARNING: Erased neighbors.\n");
-        mean_num_neighbors += qso->neighbors.size();
+        std::sort(nbrs.begin(), nbrs.end(), CompareCosmicQuasarPtr<CosmicQuasar>());
+        nbrs.shrink_to_fit();
+        num_pairs += nbrs.size();
+        qso->neighbors = std::move(nbrs);
     }
 
-    // Now half the neighbors
-    mean_num_neighbors = 0;
-    if (true) {
-        for (auto &qso : quasars) {
-            CosmicQuasar* qso_ptr = qso.get();
-            std::erase_if(
-                qso->neighbors, [&qso_ptr](const CosmicQuasar* const &q) {
-                    return qso_ptr->qFile->id < q->qFile->id;
-            });
-            mean_num_neighbors += qso->neighbors.size();
-        }
-    }
-
-    mean_num_neighbors /= quasars.size();
-    t2 = mytime::timer.getTime();
+    double mean_num_neighbors = double(num_pairs) / nq;
+    double t3 = mytime::timer.getTime();
     LOG::LOGGER.STD(
-        "_findNeighbors took %.2f m. Average number of neighbors: %.3f\n",
-        t2 - t1, mean_num_neighbors);
+        "  Tested %zu candidate pairs, kept %zu (%.1f%%) in %.2f m.\n",
+        num_candidates, num_pairs,
+        100.0 * num_pairs / std::max<size_t>(num_candidates, 1), t3 - t2);
+    LOG::LOGGER.STD(
+        "_findNeighbors took %.2f m. Average number of neighbors: %.3f. "
+        "Peak RSS: %.0f MB.\n", t3 - t1, mean_num_neighbors, peakRssMB());
 
     if (mean_num_neighbors == 0)
         throw std::runtime_error("No neighbors detected even though PP is enabled.");
@@ -768,11 +782,24 @@ void Qu3DEstimator::_readNeighbors(const std::string &neighbors_file) {
     ioh::checkFitsStatus(status);
 
     double mean_num_neighbors = 0;
+    size_t num_missing = 0;
     for (auto &qso : quasars) {
-        for (const long &t : targetid_neighbors_map[qso->qFile->id])
-            qso->neighbors.insert(targetid_pointer_map[t]);
-        mean_num_neighbors += qso->neighbors.size();
+        auto &nbrs = qso->neighbors;
+        nbrs.clear();
+        for (const long &t : targetid_neighbors_map[qso->qFile->id]) {
+            auto it = targetid_pointer_map.find(t);
+            if (it == targetid_pointer_map.end()) { ++num_missing;  continue; }
+            nbrs.push_back(it->second);
+        }
+        std::sort(nbrs.begin(), nbrs.end(), CompareCosmicQuasarPtr<CosmicQuasar>());
+        nbrs.erase(std::unique(nbrs.begin(), nbrs.end()), nbrs.end());
+        nbrs.shrink_to_fit();
+        mean_num_neighbors += nbrs.size();
     }
+
+    if (num_missing > 0)
+        LOG::LOGGER.STD("WARNING: %zu neighbors in the cache are not among the "
+                        "loaded quasars and were skipped.\n", num_missing);
 
     mean_num_neighbors /= quasars.size();
     t2 = mytime::timer.getTime();

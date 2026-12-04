@@ -217,6 +217,9 @@ add_executable(testYamamotoBianchi
     tests/test_yamamoto_bianchi.cpp qu3d/yamamoto_bianchi.cpp)
 target_include_directories(testYamamotoBianchi PRIVATE ${CMAKE_SOURCE_DIR})
 
+add_executable(testNeighborSearch tests/test_neighbors.cpp)
+target_include_directories(testNeighborSearch PRIVATE ${CMAKE_SOURCE_DIR})
+
 add_executable(testRealField3DInterpolation
     tests/test_real_field_interpolation.cpp tests/test_utils.cpp
     mathtools/real_field_3d.cpp mathtools/real_field.cpp
@@ -255,6 +258,7 @@ else()
 endif()
 add_test(NAME TestRealField3DInterpolation COMMAND testRealField3DInterpolation)
 add_test(NAME TestYamamotoBianchi COMMAND testYamamotoBianchi)
+add_test(NAME TestNeighborSearch COMMAND testNeighborSearch)
 add_test(NAME TestQmle COMMAND LyaPowerEstimate tests/input/test.config WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME TestxQmle COMMAND LyaPowerxQmlExposure tests/input/test-xqmle.config WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME NumericalAccuracy COMMAND python tests/compareTestResults.py . WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
