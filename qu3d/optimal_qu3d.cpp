@@ -1,4 +1,5 @@
 #include <unordered_map>
+#include <sys/resource.h>
 
 #include <gsl/gsl_errno.h>
 
@@ -35,7 +36,16 @@ std::unordered_map<std::string, std::pair<int, double>> timings{
 };
 
 /* Internal variables */
-std::unordered_map<size_t, std::vector<const CosmicQuasar*>> idx_quasar_map;
+/* Peak resident set size of this process in MB. */
+double peakRssMB() {
+    struct rusage usage;
+    getrusage(RUSAGE_SELF, &usage);
+    #ifdef __APPLE__
+    return usage.ru_maxrss / (1024.0 * 1024.0);  // bytes
+    #else
+    return usage.ru_maxrss / 1024.0;  // kilobytes
+    #endif
+}
 
 const fidcosmo::FlatLCDM *cosmo;
 std::unique_ptr<fidcosmo::ArinyoP3DModel> p3d_model;
@@ -255,6 +265,7 @@ void logTimings() {
         LOG::LOGGER.STD(
             "%s: %.2e mins / %d calls\n",
             key.c_str(), value.second, value.first);
+    LOG::LOGGER.STD("Peak RSS: %.0f MB\n", peakRssMB());
 }
 
 
