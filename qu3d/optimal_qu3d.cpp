@@ -784,11 +784,24 @@ void Qu3DEstimator::_readNeighbors(const std::string &neighbors_file) {
     ioh::checkFitsStatus(status);
 
     double mean_num_neighbors = 0;
+    size_t num_missing = 0;
     for (auto &qso : quasars) {
-        for (const long &t : targetid_neighbors_map[qso->qFile->id])
-            qso->neighbors.insert(targetid_pointer_map[t]);
-        mean_num_neighbors += qso->neighbors.size();
+        auto &nbrs = qso->neighbors;
+        nbrs.clear();
+        for (const long &t : targetid_neighbors_map[qso->qFile->id]) {
+            auto it = targetid_pointer_map.find(t);
+            if (it == targetid_pointer_map.end()) { ++num_missing;  continue; }
+            nbrs.push_back(it->second);
+        }
+        std::sort(nbrs.begin(), nbrs.end(), CompareCosmicQuasarPtr<CosmicQuasar>());
+        nbrs.erase(std::unique(nbrs.begin(), nbrs.end()), nbrs.end());
+        nbrs.shrink_to_fit();
+        mean_num_neighbors += nbrs.size();
     }
+
+    if (num_missing > 0)
+        LOG::LOGGER.STD("WARNING: %zu neighbors in the cache are not among the "
+                        "loaded quasars and were skipped.\n", num_missing);
 
     mean_num_neighbors /= quasars.size();
     t2 = mytime::timer.getTime();
