@@ -605,17 +605,22 @@ void Qu3DEstimator::_constructMap() {
             return q1->min_x_idx < q2->min_x_idx; }
     );
 
-    for (const auto &qso : quasars)
-        for (const auto &i : qso->grid_indices)
-            idx_quasar_map[i].push_back(qso.get());
-
     t1 = mytime::timer.getTime();
-    LOG::LOGGER.STD("Appending map took %.2f m.\n", t1 - t2);
+    LOG::LOGGER.STD("Sorting took %.2f m. Peak RSS: %.0f MB.\n",
+                    t1 - t2, peakRssMB());
 }
 
 
 void Qu3DEstimator::_findNeighbors() {
-    /* Assumes radius is multiplied by factor. */
+    /* Assumes radius is multiplied by factor. Finds, for each quasar, the
+       quasars with a lower TARGETID that have at least one pixel pair
+       closer than radius. Each pair is stored once.
+
+       1. Bucket sightline directions on a sky grid. Two pixels at chi1, chi2
+          separated by angle theta satisfy r >= 2 chi_min sin(theta / 2), so
+          only directions with chord <= radius / chi_min can be neighbours
+          (equirectangular: angular separation <= radius / radial).
+       2. Exact pixel-pair test with early exit (CosmicQuasar::isNeighbor). */
     double t1 = mytime::timer.getTime(), t2 = 0;
     double radius2 = radius * radius;
 
