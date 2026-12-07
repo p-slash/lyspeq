@@ -30,7 +30,9 @@ namespace yama {
         return powers;
     }
 
-    std::vector<double> getMultinomialCoeffs(const std::vector<std::array<int, 3>> &powers) {
+    std::vector<double> getMultinomialCoeffs(
+            const std::vector<std::array<int, 3>> &powers
+    ) {
         const int n = powers[0][0] + powers[0][1] + powers[0][2];
 
         std::vector<double> coeffs;
@@ -43,15 +45,5 @@ namespace yama {
             coeffs.push_back(c);
         }
         return coeffs;
-    }
-
-    YamamotoBianchiTerms::YamamotoBianchiTerms(int nell_max) : n_(nell_max) {
-        terms_.resize(nell_max + 1);
-        for (int n = 0; n <= nell_max; ++n) {
-            terms_[n].powers = yama::getPowers(2 * n);
-            terms_[n].multinomialCoeffs = yama::getMultinomialCoeffs(terms_[n].powers);
-            for (int ell = 0; ell <= nell_max; ++ell)
-                terms_[n].legendreCoeffs.push_back(yama::legendreCoef(2 * ell, 2 * n));
-        }
     }
 }

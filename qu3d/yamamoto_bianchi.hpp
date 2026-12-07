@@ -30,20 +30,22 @@ namespace yama {
         std::vector<double> multinomialCoeffs;
         std::vector<double> legendreCoeffs;
     };
+
     class YamamotoBianchiTerms {
     public:
-        YamamotoBianchiTerms(int nell_max);
+        YamamotoBianchiTerms(int nell_max) {
+            terms_.resize(nell_max + 1);
+            for (int n = 0; n <= nell_max; ++n) {
+                terms_[n].powers = yama::getPowers(2 * n);
+                terms_[n].multinomialCoeffs = 
+                    yama::getMultinomialCoeffs(terms_[n].powers);
+                for (int ell = 0; ell <= nell_max; ++ell)
+                    terms_[n].legendreCoeffs.push_back(
+                        yama::legendreCoef(2 * ell, 2 * n));
+            }
+        }
         const Terms& getTerms(int n) const { return terms_[n]; }
-
-        // const std::vector<std::array<int, 3>>& getPowers(int n) const {
-        //     return powers_[n]; }
-        // const std::vector<double>& getMultinomialCoeffs(int n) const {
-        //     return multinomialCoeffs_[n]; }
-        // const std::vector<double>& getLegendreCoeffs(int n) const { 
-        //     return legendreCoeffs_[n]; }
-
     private:
-        int n_;
         std::vector<Terms> terms_;
     };
 }
