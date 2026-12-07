@@ -105,7 +105,6 @@ class Qu3DEstimator
 
     std::vector<MyRNG> rngs;
     RealField3D mesh, mesh_rnd, mesh_fh, mesh_ya;
-    std::unique_ptr<YamamotoBianchi> yamamoto;
     std::vector<
         std::unique_ptr<DiscreteCubicInterpolation1D>
     > interps1d_deriv_bd;
@@ -224,8 +223,8 @@ public:
     void reverseInterpolateZ(RealField3D &m);
     /* Reverse interopates qso->in x qso->isig onto the mesh */
     void reverseInterpolateIsig(RealField3D &m);
-    /* Reverse interpolates qso->in times x^alpha_a (Yamamoto moment a) */
-    void reverseInterpolateLosYamamoto(RealField3D &m, int a);
+    /* Reverse interpolates qso->in times x^alpha (Yamamoto moment a) */
+    void reverseInterpolateLosYamamoto(RealField3D &m, const std::array<int, 3> &powers);
     /* Returns -1 for zero-curvature check */
     double updateY(double residual_norm2, bool check_curvature=false);
     /* Uses qso->y.get() as input to updateYMatrixVectorFunction. 

@@ -990,9 +990,7 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     }
     #endif
     if (use_yamamoto) {
-        yamamoto = std::make_unique<YamamotoBianchi>(bins::NUMBER_OF_MULTIPOLES);
-        LOG::LOGGER.STD("Using Yamamoto (local line-of-sight) derivatives on the "
-                        "mesh with %d Cartesian moments.\n", yamamoto->size());
+        LOG::LOGGER.STD("Using Yamamoto derivatives on the mesh.\n");
     }
 
     _openResultsFile();
@@ -1074,7 +1072,9 @@ void Qu3DEstimator::reverseInterpolateIsig(RealField3D &m) {
 }
 
 
-void Qu3DEstimator::reverseInterpolateLosYamamoto(RealField3D &m, int a) {
+void Qu3DEstimator::reverseInterpolateLosYamamoto(
+        RealField3D &m, const std::array<int, 3> &powers
+) {
     /* Every pixel of a quasar shares its line of sight, which is the
        quasar's unit vector (observer at the origin before the mesh shift). */
     double dt = mytime::timer.getTime();
@@ -1082,7 +1082,7 @@ void Qu3DEstimator::reverseInterpolateLosYamamoto(RealField3D &m, int a) {
 
     #pragma omp parallel for num_threads(RINTERP_NTHREADS)
     for (const auto &qso : quasars) {
-        const double w = yamamoto->losWeight(a, qso->vec.r);
+        const double w = yama::getHatWeight(qso->vec.r, powers);
         for (int i = 0; i < qso->N; ++i)
             m.reverseInterpolate(qso->r.get() + 3 * i, w * qso->in[i]);
     }
@@ -1697,6 +1697,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
     mesh_kz_max = std::min(
         size_t(ceil(KMAX_EDGE / mesh.k_fund[2])), mesh.ngrid_kz),
     mesh_kz_min = ceil(specifics::MIN_KZ / mesh.k_fund[2]);
+    const int nmax = bins::NUMBER_OF_P_BANDS;
 
     /* The spectrograph window is kept along the mesh z axis (the centroid
        line of sight). The long-range factor suppresses the scales where
@@ -1714,64 +1715,75 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
         mesh_ya.construct(INPLACE_FFT);
     }
 
-    /* y(k) */
+    /* A_0(k) */
     reverseInterpolate(mesh);
     mesh.rawFftX2K();
 
     const double rl2 = bins::USE_PAIR_PAIR_DERIVATIVES
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
-    const int nmax = bins::NUMBER_OF_P_BANDS, nell = bins::NUMBER_OF_MULTIPOLES,
-              D = yamamoto->degree();
 
-    for (int a = 0; a < yamamoto->size(); ++a) {
-        /* FFT[x^alpha y] */
-        reverseInterpolateLosYamamoto(mesh_ya, a);
-        mesh_ya.rawFftX2K();
+    for (int n1 = 0; n1 < bins::NUMBER_OF_MULTIPOLES; ++n1) {
+        const int n = 2 * n1;
+        // Calculate the A_n(k) term
+        // Add to P_l(k) = C_{l, n} A_n(k) for each l
+        // e.g. P_0(k) = |A_0(k)|, P_2(k) -= 0.5 |A_0(k)|, P_4(k) += 0.375 |A_0(k)|
+        // P_2(k) += 1.5 |A_0(k)A_2*(k)|, P_4(k) -= 3.75 |A_0(k)A_2*(k)|
+        //      P_ell(k) += C_{ell, n} |A_0(k) A_n*(k)| for each ell >= n
 
-        #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 4)
-        for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
-            double kx, ky;
-            double kperp = mesh.getKperpFromIperp(jxy, kx, ky);
+        // The A_n(k) = sum_{n123 = 0}^{n} (n! / (n1! n2! n3!))
+        //               * kx^(n1) ky^(n2) kz^(n3)
+        //               * FFT(x^{n1} y^{n2} z^{n3} Field())
+        auto powers = yama::getPowers(n);
+        auto multinomialCoeffs = yama::getMultinomialCoeffs(powers);
+        const int nterms = powers.size();
+        for (int t = 0; t < nterms; ++t) {
+            const auto &p = powers[t];
+            const double coeff = multinomialCoeffs[t];
 
-            if ((fabs(kx) < specifics::MIN_KPERP) || (fabs(ky) < specifics::MIN_KPERP))
-                continue;
-            if (kperp >= KMAX_EDGE)
-                continue;
+            // FFT[x^alpha y]
+            reverseInterpolateLosYamamoto(mesh_ya, p);
+            mesh_ya.rawFftX2K();
 
-            const double kperp2 = kperp * kperp;
-            const size_t jj = mesh.ngrid_kz * jxy;
-            double kpow[3][13], g[YamamotoBianchi::MAX_DEGREE / 2 + 1],
-                   val_ell[YamamotoBianchi::MAX_DEGREE / 2 + 1];
+            #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 4)
+            for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
+                double kx, ky;
+                double kperp = mesh.getKperpFromIperp(jxy, kx, ky);
 
-            for (size_t jz = mesh_kz_min; jz < mesh_kz_max; ++jz) {
-                if ((jz == 0) && (jxy == 0))
+                if ((fabs(kx) < specifics::MIN_KPERP) || (fabs(ky) < specifics::MIN_KPERP))
+                    continue;
+                if (kperp >= KMAX_EDGE)
                     continue;
 
-                double kz = jz * mesh.k_fund[2], k2 = kz * kz + kperp2,
-                       kt = sqrt(k2);
-                if (kt < bins::KBAND_EDGES[0])  continue;
-                if (kt >= KMAX_EDGE)  break;
+                const double kperp2 = kperp * kperp;
+                const size_t jj = mesh.ngrid_kz * jxy;
+                auto val_ell = std::make_unique<double[]>(bins::NUMBER_OF_MULTIPOLES);
 
-                // Re[y(k)* G_alpha(k)]; even moments make it symmetric in k.
-                double cross = mesh.field_k[jj + jz].real() * mesh_ya.field_k[jj + jz].real()
-                               + mesh.field_k[jj + jz].imag() * mesh_ya.field_k[jj + jz].imag();
-                if (predeconvolve_cic_window)
-                    cross *= mesh.iasgn_window_xy2[jxy] * mesh.iasgn_window_z2[jz];
+                for (size_t jz = mesh_kz_min; jz < mesh_kz_max; ++jz) {
+                    if ((jz == 0) && (jxy == 0))
+                        continue;
 
-                double val = (1.0 + (jz != 0)) * cross * _spectroWindow2[jz]
-                             * exp(-k2 * rl2);
+                    double kz = jz * mesh.k_fund[2], k2 = kz * kz + kperp2,
+                           kt = sqrt(k2);
+                    if (kt < bins::KBAND_EDGES[0])  continue;
+                    if (kt >= KMAX_EDGE)  break;
 
-                const double khat[3] = {kx / kt, ky / kt, kz / kt};
-                for (int c = 0; c < 3; ++c) {
-                    kpow[c][0] = 1;
-                    for (int p = 1; p <= D; ++p)
-                        kpow[c][p] = kpow[c][p - 1] * khat[c];
+                    // Re[A_0(k) * FFT[x^alpha y]*]
+                    double cross = mesh.field_k[jj + jz].real() * mesh_ya.field_k[jj + jz].real()
+                                   + mesh.field_k[jj + jz].imag() * mesh_ya.field_k[jj + jz].imag();
+                    if (predeconvolve_cic_window)
+                        cross *= mesh.iasgn_window_xy2[jxy] * mesh.iasgn_window_z2[jz];
+
+                    double val = (1.0 + (jz != 0)) * cross * _spectroWindow2[jz]
+                                 * exp(-k2 * rl2);
+
+                    const double khat[3] = {kx / kt, ky / kt, kz / kt};
+                    val *= yama::getHatWeight(khat, p);
+
+                    for (int ell = 0; ell < bins::NUMBER_OF_MULTIPOLES; ++ell)
+                        val_ell[ell] = val * yama::legendreCoefEvenEll(2 * ell, n);
+
+                    bins::pellBinningEllFunction(val_ell.get(), kt, lout);
                 }
-
-                yamamoto->kWeights(a, kpow, g);
-                for (int ell = 0; ell < nell; ++ell)
-                    val_ell[ell] = val * g[ell];
-                bins::pellBinningEllFunction(val_ell, kt, lout);
             }
         }
     }
