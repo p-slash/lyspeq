@@ -33,7 +33,7 @@ int main() {
                 auto powers = yama::getPowers(n);
                 auto multinomialCoeffs = yama::getMultinomialCoeffs(powers);
                 const int nterms = powers.size();
-                double C_ln = yama::legendreCoefEvenEll(2 * nell, n);
+                double C_ln = yama::legendreCoef(2 * nell, n);
                 for (int t = 0; t < nterms; ++t) {
                     const auto& p = powers[t];
                     double w = yama::getHatWeight(x, p) * yama::getHatWeight(k, p);

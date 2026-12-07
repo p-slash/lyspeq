@@ -7,7 +7,7 @@
 
 namespace yama {
     // Coefficient of t^n in the Legendre polynomial P_L(t).
-    double legendreCoefEvenEll(int L, int n);
+    double legendreCoef(int L, int n);
     // Returns all powers (n1, n2, n3) with n1 + n2 + n3 = n.
     std::vector<std::array<int, 3>> getPowers(int n);
     // Returns the multinomial coefficients for x1^n1 * x2^n2 * x3^n3.

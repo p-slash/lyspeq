@@ -13,7 +13,7 @@ namespace yama {
     // 2^-L sum_{k=0}^{floor(L/2)} (-1)^k [L! / k! (L - k)!] * [(2L - 2k)! / L! (L - 2k)!] t^n
     // ... (2L - 2k)! / k! (L - k)! (L - 2k)!
     // n = L - 2k, k = (L - n) / 2
-    double legendreCoefEvenEll(int L, int n) {
+    double legendreCoef(int L, int n) {
         if ((n > L) || ((L - n) % 2 != 0))  return 0;
         const int k = (L - n) / 2;
         double c = factorial(2 * L - 2 * k)
@@ -51,7 +51,7 @@ namespace yama {
             terms_[n].powers = yama::getPowers(2 * n);
             terms_[n].multinomialCoeffs = yama::getMultinomialCoeffs(terms_[n].powers);
             for (int ell = 0; ell <= nell_max; ++ell)
-                terms_[n].legendreCoeffs.push_back(yama::legendreCoefEvenEll(2 * ell, 2 * n));
+                terms_[n].legendreCoeffs.push_back(yama::legendreCoef(2 * ell, 2 * n));
         }
     }
 }
