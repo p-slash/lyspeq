@@ -44,4 +44,16 @@ namespace yama {
         }
         return coeffs;
     }
+
+    YamamotoBianchiTerms::YamamotoBianchiTerms(int nell_max) : n_(nell_max) {
+        powers_.resize(nell_max + 1);
+        multinomialCoeffs_.resize(nell_max + 1);
+        legendreCoeffs_.resize(nell_max + 1);
+        for (int n = 0; n <= nell_max; ++n) {
+            powers_[n] = yama::getPowers(2 * n);
+            multinomialCoeffs_[n] = yama::getMultinomialCoeffs(powers_[n]);
+            for (int ell = 0; ell <= nell_max; ++ell)
+                legendreCoeffs_[n].push_back(yama::legendreCoefEvenEll(2 * ell, 2 * n));
+        }
+    }
 }

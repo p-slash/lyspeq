@@ -12,7 +12,8 @@ namespace yama {
     std::vector<std::array<int, 3>> getPowers(int n);
     // Returns the multinomial coefficients for x1^n1 * x2^n2 * x3^n3.
     // i.e., n! / (n1! n2! n3!)
-    std::vector<double> getMultinomialCoeffs(const std::vector<std::array<int, 3>> &powers);
+    std::vector<double> getMultinomialCoeffs(
+        const std::vector<std::array<int, 3>> &powers);
 
     // Returns the weight of a point in the direction xhat with the given powers.
     inline
@@ -23,6 +24,24 @@ namespace yama {
             w *= fast_pow(xhat[c], powers[c]);
         return w;
     }
+
+    class YamamotoBianchiTerms {
+    public:
+        YamamotoBianchiTerms(int nell_max);
+
+        const std::vector<std::array<int, 3>>& getPowers(int n) const {
+            return powers_[n]; }
+        const std::vector<double>& getMultinomialCoeffs(int n) const {
+            return multinomialCoeffs_[n]; }
+        const std::vector<double>& getLegendreCoeffs(int n) const { 
+            return legendreCoeffs_[n]; }
+
+    private:
+        int n_;
+        std::vector<std::vector<std::array<int, 3>>> powers_;
+        std::vector<std::vector<double>> multinomialCoeffs_;
+        std::vector<std::vector<double>> legendreCoeffs_;
+    };
 }
 
 #endif
