@@ -25,22 +25,26 @@ namespace yama {
         return w;
     }
 
+    struct Terms {
+        std::vector<std::array<int, 3>> powers;
+        std::vector<double> multinomialCoeffs;
+        std::vector<double> legendreCoeffs;
+    };
     class YamamotoBianchiTerms {
     public:
         YamamotoBianchiTerms(int nell_max);
+        const Terms& getTerms(int n) const { return terms_[n]; }
 
-        const std::vector<std::array<int, 3>>& getPowers(int n) const {
-            return powers_[n]; }
-        const std::vector<double>& getMultinomialCoeffs(int n) const {
-            return multinomialCoeffs_[n]; }
-        const std::vector<double>& getLegendreCoeffs(int n) const { 
-            return legendreCoeffs_[n]; }
+        // const std::vector<std::array<int, 3>>& getPowers(int n) const {
+        //     return powers_[n]; }
+        // const std::vector<double>& getMultinomialCoeffs(int n) const {
+        //     return multinomialCoeffs_[n]; }
+        // const std::vector<double>& getLegendreCoeffs(int n) const { 
+        //     return legendreCoeffs_[n]; }
 
     private:
         int n_;
-        std::vector<std::vector<std::array<int, 3>>> powers_;
-        std::vector<std::vector<double>> multinomialCoeffs_;
-        std::vector<std::vector<double>> legendreCoeffs_;
+        std::vector<Terms> terms_;
     };
 }
 

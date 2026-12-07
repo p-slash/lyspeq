@@ -105,6 +105,7 @@ class Qu3DEstimator
 
     std::vector<MyRNG> rngs;
     RealField3D mesh, mesh_rnd, mesh_fh, mesh_ya;
+    std::unique_ptr<yama::YamamotoBianchiTerms> yamamoto;
     std::vector<
         std::unique_ptr<DiscreteCubicInterpolation1D>
     > interps1d_deriv_bd;

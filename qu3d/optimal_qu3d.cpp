@@ -990,6 +990,7 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     }
     #endif
     if (use_yamamoto) {
+        yamamoto = std::make_unique<yama::YamamotoBianchiTerms>(bins::NUMBER_OF_MULTIPOLES);
         LOG::LOGGER.STD("Using Yamamoto derivatives on the mesh.\n");
     }
 
@@ -1723,7 +1724,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
 
     for (int n1 = 0; n1 < bins::NUMBER_OF_MULTIPOLES; ++n1) {
-        const int n = 2 * n1;
+        // const int n = 2 * n1;
         // Calculate the A_n(k) term
         // Add to P_l(k) = C_{l, n} A_n(k) for each l
         // e.g. P_0(k) = |A_0(k)|, P_2(k) -= 0.5 |A_0(k)|, P_4(k) += 0.375 |A_0(k)|
@@ -1733,12 +1734,11 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
         // The A_n(k) = sum_{n123 = 0}^{n} (n! / (n1! n2! n3!))
         //               * kx^(n1) ky^(n2) kz^(n3)
         //               * FFT(x^{n1} y^{n2} z^{n3} Field())
-        auto powers = yama::getPowers(n);
-        auto multinomialCoeffs = yama::getMultinomialCoeffs(powers);
-        const int nterms = powers.size();
+        yama::Terms thisTerm = yamamoto->getTerms(n1);
+        const int nterms = thisTerm.powers.size();
         for (int t = 0; t < nterms; ++t) {
-            const auto &p = powers[t];
-            const double coeff = multinomialCoeffs[t];
+            const auto &p = thisTerm.powers[t];
+            const double coeff = thisTerm.multinomialCoeffs[t];
 
             // FFT[x^alpha y]
             reverseInterpolateLosYamamoto(mesh_ya, p);
@@ -1780,7 +1780,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
                     val *= yama::getHatWeight(khat, p);
 
                     for (int ell = 0; ell < bins::NUMBER_OF_MULTIPOLES; ++ell)
-                        val_ell[ell] = val * yama::legendreCoefEvenEll(2 * ell, n);
+                        val_ell[ell] = val * thisTerm.legendreCoeffs[ell];
 
                     bins::pellBinningEllFunction(val_ell.get(), kt, lout);
                 }
