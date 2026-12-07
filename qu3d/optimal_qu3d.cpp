@@ -1690,19 +1690,12 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
 }
 
 void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
-    /* d_{ell,a} = sum_k W_a(k) Re[y(k)* F_2ell(k)] / V, where
-       F_2ell(k) = sum_alpha g_{ell,alpha}(k^) FFT[x^alpha y] is the Yamamoto
-       transform with each pixel's line of sight (see YamamotoBianchi).
-       Assumes lout is filled with zeros. */
     static size_t
     mesh_kz_max = std::min(
         size_t(ceil(KMAX_EDGE / mesh.k_fund[2])), mesh.ngrid_kz),
     mesh_kz_min = ceil(specifics::MIN_KZ / mesh.k_fund[2]);
     const int nmax = bins::NUMBER_OF_P_BANDS;
 
-    /* The spectrograph window is kept along the mesh z axis (the centroid
-       line of sight). The long-range factor suppresses the scales where
-       the difference matters. */
     static auto _spectroWindow2 = [this]() {
         auto ptr = std::make_unique<double[]>(mesh.ngrid_kz);
         for (size_t i = 0; i < mesh.ngrid_kz; ++i)
@@ -1744,7 +1737,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
             reverseInterpolateLosYamamoto(mesh_ya, p);
             mesh_ya.rawFftX2K();
 
-            #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 4)
+            #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 1)
             for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
                 double kx, ky;
                 double kperp = mesh.getKperpFromIperp(jxy, kx, ky);
