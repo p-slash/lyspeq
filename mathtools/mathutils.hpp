@@ -1,6 +1,6 @@
 #ifndef MATHUTILS_H
 #define MATHUTILS_H
-
+#include <cstdint>
 static inline double kahansum(const double *x, int N) {
     double sum = 0.0, c = 0.0;
     for (int i = 0; i < N; ++i) {
