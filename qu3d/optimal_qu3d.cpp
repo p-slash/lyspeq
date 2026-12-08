@@ -10,7 +10,7 @@
 #include "core/mpi_manager.hpp"
 #include "core/progress.hpp"
 #include "mathtools/stats.hpp"
-#include "mathtools/fourier_integrator.hpp"
+#include <gsl/gsl_integration.h>
 #include "io/logger.hpp"
 
 namespace specifics {

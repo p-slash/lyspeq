@@ -163,76 +163,131 @@ endconjugateGradientSampler:
 }
 
 
-struct bd_mu_integrand_params {
-    double k;
-    std::function<double(double)> legendre_w;
-};
+namespace {
+    /* Same-sightline band derivative of the correlation function at
+       separation r along the line of sight:
+       xi'_{ell,ik}(r) = 1 / (2 pi^2) int dk k^2 W_ik(k) e^{-k^2 R_L^2}
+                         int_0^1 dmu S^2(k mu) P_2ell(mu) cos(k mu r).
+       The spectrograph window S^2(k mu) depends on mu, so the mu integral
+       does not reduce to j_2ell(k r) as in ArinyoP3DModel::setupDerivTable.
+       It is done with QAWO (cosine weight, omega = k r) inside the k
+       integrand, and the k integral with QAG between the band knots. */
+    constexpr size_t BD_GSL_WORKSPACE_SIZE = 200, BD_QAWO_TABLE_LEVELS = 50;
+    constexpr double BD_EPS_ABS_MU = 1e-10, BD_EPS_REL_MU = 1e-7,
+                     BD_EPS_ABS_K = 1e-11, BD_EPS_REL_K = 1e-6;
 
-double bd_mu_integrand(double mu, void *params) {
-    bd_mu_integrand_params *p = static_cast<bd_mu_integrand_params*>(params);
-    double window = p3d_model->getSpectroWindow2(p->k * mu);
-    return window * p->legendre_w(mu);
+    struct BdMuParams { double k; int l; };
+
+    double _bd_mu_integrand(double mu, void *vp) {
+        const BdMuParams *p = static_cast<const BdMuParams*>(vp);
+        return p3d_model->getSpectroWindow2(p->k * mu) * legendre(p->l, mu);
+    }
+
+    struct BdKParams {
+        int ik, l;
+        double r, rl2;
+        gsl_integration_workspace *work_mu;
+        gsl_integration_qawo_table *table_mu;
+    };
+
+    double _bd_k_integrand(double k, void *vp) {
+        const BdKParams *p = static_cast<const BdKParams*>(vp);
+        BdMuParams mp{k, p->l};
+        gsl_function F;
+        F.function = &_bd_mu_integrand;
+        F.params = &mp;
+
+        double mu_integral = 0, err;
+        gsl_integration_qawo_table_set(
+            p->table_mu, k * p->r, 1.0, GSL_INTEG_COSINE);
+        gsl_integration_qawo(
+            &F, 0, BD_EPS_ABS_MU, BD_EPS_REL_MU, BD_GSL_WORKSPACE_SIZE,
+            p->work_mu, p->table_mu, &mu_integral, &err);
+
+        double w = k * k * bins::getBinWeight(p->ik, k);
+        if (p->rl2 != 0)
+            w *= exp(-k * k * p->rl2);
+        return w * mu_integral;
+    }
 }
 
+
 void Qu3DEstimator::constructInterpsDerivBD() {
-    const int nkpoints = 101, Nrp = 500;
-    const double rmax = 500.0, dr = rmax / Nrp;
-    LOG::LOGGER.STD("Constructing interps for derivative of BD. ");
+    constexpr double KDR_MAX = 0.01;  // 4-point Lagrange error ~ (k dr)^4
+    constexpr int MIN_NODES_PER_RMAX = 500;
+    constexpr double rmax = 500.0;
     double t1 = mytime::timer.getTime();
 
-    interps1d_deriv_bd.reserve(bins::NUMBER_OF_P_BANDS);
-    auto out = std::make_unique<double[]>(Nrp);
+    /* Each band is integrated piecewise between its knots, so kinks in the
+       bin weight (e.g. triangular kernels) do not slow down QAG. */
+    const std::vector<std::vector<double>> knots = bins::getBinKnots();
+    const double kmax = bins::KBAND_EDGES.back();
+    const double dr = std::min(KDR_MAX / kmax, rmax / MIN_NODES_PER_RMAX);
+    const int Nrp = static_cast<int>(ceil(rmax / dr)) + 3;
+    LOG::LOGGER.STD("Constructing interps for derivative of BD "
+                    "using rmax = %g, dr = %g, Nrp = %d. ", rmax, dr, Nrp);
 
     /* Must match the mesh derivative it is subtracted from: with pair-pair
        derivatives the mesh carries only the long-range part. */
     const double rl2 = bins::USE_PAIR_PAIR_DERIVATIVES
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
-    auto long_factor = [rl2](double k) { return exp(-k * k * rl2); };
 
-    for (int jj = 0; jj < bins::NUMBER_OF_P_BANDS; ++jj) {
-        int ell = jj / bins::NUMBER_OF_K_BANDS, ik = jj % bins::NUMBER_OF_K_BANDS;
-        double kmin, kmax, dk_integrand;
-        bins::getKBinMinMax(ik, kmin, kmax);
-        dk_integrand = (kmax - kmin) / (nkpoints - 1);
+    std::vector<double> table(bins::NUMBER_OF_P_BANDS * Nrp, 0.0);
 
-        std::function<double(double)> legendre_w;
-        switch (ell) {
-            case 0: legendre_w = legendre0; break;
-            case 1: legendre_w = legendre2; break;
-            case 2: legendre_w = legendre4; break;
-            case 3: legendre_w = legendre6; break;
-            default: legendre_w = std::bind(legendre, 2 * ell, std::placeholders::_1);
-        }
+    // Failing to hit the tolerance is not fatal; non-finite values are.
+    gsl_error_handler_t *old_handler = gsl_set_error_handler_off();
 
-        #pragma omp parallel for schedule(dynamic, 4)
-        for (int ir = 0; ir < Nrp; ++ir) {
-            double r = ir * dr;
-            auto kintegrand = std::make_unique<double[]>(nkpoints);
-            struct bd_mu_integrand_params inparams = {kmin, legendre_w};
-            FourierIntegrator integrator(
-                GSL_INTEG_COSINE, bd_mu_integrand, &inparams,
-                /*table_size=*/50);
+    #pragma omp parallel
+    {
+        gsl_integration_workspace
+            *work_k = gsl_integration_workspace_alloc(BD_GSL_WORKSPACE_SIZE),
+            *work_mu = gsl_integration_workspace_alloc(BD_GSL_WORKSPACE_SIZE);
+        gsl_integration_qawo_table *table_mu = gsl_integration_qawo_table_alloc(
+            0.0, 1.0, GSL_INTEG_COSINE, BD_QAWO_TABLE_LEVELS);
 
-            for (int q = 0; q < nkpoints; ++q) {
-                double kt = kmin + q * dk_integrand, y = kt * r;
-                if (kt == 0) {
-                    kintegrand[q] = 0;
-                    continue;
+        gsl_function Fk;
+        Fk.function = &_bd_k_integrand;
+
+        #pragma omp for schedule(dynamic, 4) collapse(2)
+        for (int jj = 0; jj < bins::NUMBER_OF_P_BANDS; ++jj) {
+            for (int ir = 0; ir < Nrp; ++ir) {
+                const int ell = jj / bins::NUMBER_OF_K_BANDS,
+                          ik = jj % bins::NUMBER_OF_K_BANDS;
+                BdKParams params{ik, 2 * ell, ir * dr, rl2, work_mu, table_mu};
+                Fk.params = &params;
+
+                const std::vector<double> &kn = knots[ik];
+                double sum = 0;
+                for (size_t s = 0; s + 1 < kn.size(); ++s) {
+                    if (!(kn[s + 1] > kn[s]))  continue;
+                    double result = 0, err;
+                    gsl_integration_qag(
+                        &Fk, kn[s], kn[s + 1], BD_EPS_ABS_K, BD_EPS_REL_K,
+                        BD_GSL_WORKSPACE_SIZE, GSL_INTEG_GAUSS31, work_k,
+                        &result, &err);
+                    sum += result;
                 }
-                inparams.k = kt;
-                kintegrand[q] = integrator.evaluate(
-                    0, 1, y,/*epsabs=*/1e-8,/*epsrel=*/1e-5);
-                kintegrand[q] *= kt * kt;  /* / (2 * MY_PI * MY_PI); */
-                kintegrand[q] *= bins::getBinWeight(ik, kt) * long_factor(kt);
+                table[jj * Nrp + ir] = sum / (2 * MY_PI * MY_PI);
             }
-            out[ir] = trapz(kintegrand.get(), nkpoints, dk_integrand);
-            out[ir] /= 2 * MY_PI * MY_PI;
         }
 
-        interps1d_deriv_bd.push_back(
-            std::make_unique<DiscreteCubicInterpolation1D>(0, dr, Nrp, out.get())
-        );
+        gsl_integration_qawo_table_free(table_mu);
+        gsl_integration_workspace_free(work_mu);
+        gsl_integration_workspace_free(work_k);
     }
+    gsl_set_error_handler(old_handler);
+
+    if (!std::all_of(table.begin(), table.end(),
+                     [](double x) { return std::isfinite(x); }))
+        throw std::runtime_error(
+            "Non-finite value in Qu3DEstimator::constructInterpsDerivBD.");
+
+    interps1d_deriv_bd.reserve(bins::NUMBER_OF_P_BANDS);
+    for (int jj = 0; jj < bins::NUMBER_OF_P_BANDS; ++jj)
+        interps1d_deriv_bd.push_back(
+            std::make_unique<DiscreteCubicInterpolation1D>(
+                0, dr, Nrp, table.data() + jj * Nrp));
+
     double t2 = mytime::timer.getTime();
     LOG::LOGGER.STD("Finished constructing interps for derivative of BD in %.2f mins.\n", t2 - t1);
 }
