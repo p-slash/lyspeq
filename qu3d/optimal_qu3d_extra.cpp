@@ -223,7 +223,7 @@ void Qu3DEstimator::constructInterpsDerivBD() {
     const std::vector<std::vector<double>> knots = bins::getBinKnots();
     const double kmax = bins::KBAND_EDGES.back();
     const double dr = std::min(KDR_MAX / kmax, rmax / MIN_NODES_PER_RMAX);
-    const int Nrp = static_cast<int>(ceil(rmax / dr)) + 3;
+    const int Nrp = static_cast<int>(ceil(rmax / dr));
     LOG::LOGGER.STD("Constructing interps for derivative of BD "
                     "using rmax = %g, dr = %g, Nrp = %d. ", rmax, dr, Nrp);
 
