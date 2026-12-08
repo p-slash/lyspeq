@@ -34,14 +34,14 @@ namespace yama {
             const std::vector<std::array<int, 3>> &powers
     ) {
         const int n = powers[0][0] + powers[0][1] + powers[0][2];
+        const double nfact = factorial(n);
 
         std::vector<double> coeffs;
-        const int nterms = powers.size();
-        coeffs.reserve(nterms);
-        for (int t = 0; t < nterms; ++t) {
-            double c = factorial(n);
+        coeffs.reserve(powers.size());
+        for (const auto &p : powers) {
+            double c = nfact;
             for (int j = 0; j < 3; ++j)
-                c /= factorial(powers[t][j]);
+                c /= factorial(p[j]);
             coeffs.push_back(c);
         }
         return coeffs;
