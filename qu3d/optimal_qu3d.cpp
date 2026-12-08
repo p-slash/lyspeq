@@ -1678,9 +1678,6 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
     }
 
     cblas_dscal(bins::NUMBER_OF_P_BANDS, mesh.invtotalvol, lout, 1);
-
-    if (!interps1d_deriv_bd.empty())
-        subtractDerivBD(lout);
 }
 
 void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
@@ -1809,9 +1806,6 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
     }
 
     cblas_dscal(bins::NUMBER_OF_P_BANDS, mesh.invtotalvol, lout, 1);
-
-    if (!interps1d_deriv_bd.empty())
-        subtractDerivBD(lout);
 }
 
 
@@ -1853,6 +1847,11 @@ void Qu3DEstimator::multiplyDerivVectors(
     else {
         multiplyDerivVectorsMesh(lout, other);
     }
+
+    // Subtract the same-sightline contributions: Cross-forest estimator if
+    // MaxConjGradSteps is 0 (BlockDiagonal Solution)
+    if (!interps1d_deriv_bd.empty())
+        subtractDerivBD(lout);
 
     /* Short-range part between different sightlines. */
     if (bins::USE_PAIR_PAIR_DERIVATIVES) {
