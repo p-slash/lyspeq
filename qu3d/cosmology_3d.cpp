@@ -673,96 +673,17 @@ double ArinyoP3DModel::evalExplicit(double k, double kz) const {
 }
 
 
-struct IntegrandParamsWJl {
-    const fidcosmo::ArinyoP3DModel::BandKernel *W; int ik, ell; double r;
-};
-double _integrand_w_jl(double k, void *vp) {
-    const IntegrandParamsWJl *p = static_cast<const IntegrandParamsWJl*>(vp);
-    return k * k * (*p->W)(p->ik, k) * gsl_sf_bessel_jl(p->ell, k * p->r);
-}
-
-
 void ArinyoP3DModel::setupDerivTable(
         int Nell, const BandKernel &W,
         const std::vector<std::vector<double>> &knots
 ) {
-    /* Tabulates (-1)^ell int k^2 W_ik(k) j_2ell(k r) dk for every band
-       directly. W includes any 1/k^N factor. Each band is integrated piecewise
-       between its knots, so kinks in W (e.g. triangular kernels) do not slow
-       down the quadrature. apodize(r) is applied per pair by the caller. */
-    constexpr size_t GSL_WORKSPACE_SIZE = 200;
-    constexpr double EPS_REL = 1e-10, EPS_ABS = 1e-13;
-    constexpr double KDR_MAX = 0.01;  // 4-point Lagrange error ~ (k dr)^4
-    constexpr int MIN_NODES_PER_RMAX = 500;
-
-    const int Nk = knots.size();
-    if (Nk != bins::NUMBER_OF_K_BANDS)
+    /* apodize(r) is applied per pair by the caller. */
+    if (static_cast<int>(knots.size()) != bins::NUMBER_OF_K_BANDS)
         throw std::invalid_argument(
             "ArinyoP3DModel::setupDerivTable: need knots for every k band.");
 
-    double kmax = 0;
-    for (const auto &kn : knots) {
-        if (kn.size() < 2 || !std::is_sorted(kn.begin(), kn.end()))
-            throw std::invalid_argument(
-                "ArinyoP3DModel::setupDerivTable: knots of each band must be "
-                "sorted and have at least two points.");
-        kmax = std::max(kmax, kn.back());
-    }
-
-    const double dr = std::min(KDR_MAX / kmax, rmax / MIN_NODES_PER_RMAX);
-
-    deriv_nell = Nell;
-    deriv_nr = static_cast<int>(ceil(rmax / dr)) + 3;
-    deriv_inv_dr = 1.0 / dr;
-    deriv_table.assign(static_cast<size_t>(Nell) * deriv_nr * Nk, 0.0);
-    double *table = deriv_table.data();
-    const int nr = deriv_nr;
-
-    // Failing to hit the tolerance is not fatal; non-finite values are.
-    gsl_error_handler_t *old_handler = gsl_set_error_handler_off();
-
-    #pragma omp parallel
-    {
-        gsl_integration_workspace *work =
-            gsl_integration_workspace_alloc(GSL_WORKSPACE_SIZE);
-        gsl_function Func;
-        Func.function = &_integrand_w_jl;
-        double err;
-
-        #pragma omp for schedule(dynamic, 4) collapse(2)
-        for (int ell = 0; ell < Nell; ++ell) {
-            for (int node = 0; node < nr; ++node) {
-                const double pref = (ell % 2 == 1 ? -1.0 : 1.0);
-                IntegrandParamsWJl params{&W, 0, 2 * ell, node * dr};
-                Func.params = &params;
-                double *t = table + (static_cast<size_t>(ell) * nr + node) * Nk;
-                for (int ik = 0; ik < Nk; ++ik) {
-                    params.ik = ik;
-                    const std::vector<double> &kn = knots[ik];
-                    double sum = 0;
-                    for (size_t s = 0; s + 1 < kn.size(); ++s) {
-                        if (!(kn[s + 1] > kn[s]))  continue;
-                        double result = 0;
-                        gsl_integration_qag(
-                            &Func, kn[s], kn[s + 1], EPS_ABS, EPS_REL,
-                            GSL_WORKSPACE_SIZE, GSL_INTEG_GAUSS31, work,
-                            &result, &err);
-                        sum += result;
-                    }
-                    t[ik] = pref * sum;
-                }
-            }
-        }
-
-        gsl_integration_workspace_free(work);
-    }
-    gsl_set_error_handler(old_handler);
-
-    if (!std::all_of(deriv_table.begin(), deriv_table.end(),
-                     [](double x) { return std::isfinite(x); }))
-        throw std::runtime_error(
-            "Non-finite value in ArinyoP3DModel::setupDerivTable. "
-            "Check that k^2 W(k) is integrable at the first k edge.");
+    deriv_table_.build(
+        Nell, [&W](int, int ik, double k) { return W(ik, k); }, knots, rmax);
 }
 
 

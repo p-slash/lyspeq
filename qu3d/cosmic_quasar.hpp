@@ -397,44 +397,77 @@ public:
         }
     }
 
-    double multDerivativeBD(
-            const DiscreteCubicInterpolation1D *interp
-    ) {
-        double *ccov = GL_CCOV[myomp::getThreadNum()].get();
-        double dia = interp->get()[0];
+    /* Within-sightline (BD) derivative, the same algorithm as
+       multPpDerivative: every pair (i, j) on this sightline has mu = 1, so
+       P_2ell(mu) = 1 and one histogram in r is shared by all multipoles.
+       outbins[ell * Nk + ik] += sum_ij in_i in_j T(ell, ik, r_ij) / (2 pi^2).
+       in is multiplied by growth in multiplyDerivVectors. */
+    void multDerivativeBD(const RadialDerivTable &T, double *outbins) {
+        constexpr double norm = 1.0 / (2.0 * MY_PI * MY_PI);
+        const int Ntotal = T.ntotal(), Nr = T.nodes();
+
+        // Thread-local histogram; only [lo, hi] is touched and reset.
+        thread_local std::vector<double> H;
+        if (static_cast<int>(H.size()) < Nr)
+            H.assign(Nr, 0.0);
+
+        int lo = 0, hi = 3;
+        double w[4];
+
+        // Diagonal: r = 0 lands on node 0 with weights (1, 0, 0, 0).
+        for (int i = 0; i < N; ++i)
+            H[0] += in[i] * in[i];
+
+        // Off-diagonal: (i, j) and (j, i).
         for (int i = 0; i < N; ++i) {
-            ccov[i * (N + 1)] = dia;
+            const double ci = 2.0 * in[i];
             for (int j = i + 1; j < N; ++j) {
-                float rz = chi[j] - chi[i];
-                ccov[j + i * N] = interp->evaluate(rz);
+                const double r = fabs(chi[j] - chi[i]), c = ci * in[j];
+                const int base = T.weights(r, w);
+                hi = std::max(hi, base + 3);
+                double *h = H.data() + base;
+                h[0] += c * w[0];
+                h[1] += c * w[1];
+                h[2] += c * w[2];
+                h[3] += c * w[3];
             }
         }
-        // in is multiplied by growth in multiplyDerivVectors
-        return mxhelp::my_cblas_dsymvdot(in, ccov, search.get(), N);
+
+        double *acc = GL_CCOV[myomp::getThreadNum()].get();
+        std::fill_n(acc, Ntotal, 0);
+        T.contract(H.data(), 0, lo, hi, acc);
+        std::fill(H.begin() + lo, H.begin() + hi + 1, 0.0);
+
+        for (int i = 0; i < Ntotal; ++i)
+            outbins[i] += norm * acc[i];
     }
 
+    /* truth = isig * growth * (forwardInterpolate(mesh) - D_jj . residual),
+       where D_jj is the within-sightline derivative matrix of band jj:
+       D_ij = T(ell, ik, |chi_i - chi_j|) / (2 pi^2).
+       residual holds the input +- 1 x growth. */
     void subtractDerivBDFromTruthIsig(
-            const RealField3D &mesh, const DiscreteCubicInterpolation1D *interp
+            const RealField3D &mesh, const RadialDerivTable &T, int jj
     ) {
+        constexpr double norm = 1.0 / (2.0 * MY_PI * MY_PI);
+        const int ell = jj / T.nk(), ik = jj % T.nk();
+        const double *res = residual.get();
+
         for (int i = 0; i < N; ++i)
             truth[i] = mesh.forwardInterpolate(r.get() + 3 * i);
 
-        double *ccov = GL_CCOV[myomp::getThreadNum()].get();
-        double dia = interp->get()[0];
+        const double dia = norm * T.eval(ell, ik, 0);
         for (int i = 0; i < N; ++i) {
-            ccov[i * (N + 1)] = dia;
+            truth[i] -= dia * res[i];
             for (int j = i + 1; j < N; ++j) {
-                float rz = chi[j] - chi[i];
-                ccov[j + i * N] = interp->evaluate(rz);
+                const double c = norm * T.eval(ell, ik, fabs(chi[j] - chi[i]));
+                truth[i] -= c * res[j];
+                truth[j] -= c * res[i];
             }
         }
-        // Will need the input +- 1 x growth here which is in residual
-        cblas_dsymv(CblasRowMajor, CblasUpper, N, -1.0,
-                    ccov, N, residual.get(), 1, 1.0, truth, 1);
 
         for (int i = 0; i < N; ++i)
             truth[i] *= isig[i] * growth[i];
-
     }
 
     void cacheCholeskyCov(
@@ -793,9 +826,10 @@ public:
             const fidcosmo::ArinyoP3DModel *p3d_model, double *outbins
     ) {
         #ifdef USE_SPHERICAL_DIST
-        const int Ntotal = p3d_model->getNtotal();
-        const int Nell = p3d_model->getNell();
-        const int Nr = p3d_model->getDerivTableNodes();
+        const RadialDerivTable &T = p3d_model->getDerivTable();
+        const int Ntotal = T.ntotal();
+        const int Nell = T.nell();
+        const int Nr = T.nodes();
         // Factor 2 accounts for the symmetric (q, this) pairs.
         constexpr double norm = 2.0 / (2.0 * MY_PI * MY_PI);
         const float rmax = p3d_model->getRmax();
@@ -821,7 +855,7 @@ public:
 
                     double mu = (r > 0) ? fabsf(dchi) * cos_half / r : 0.0,
                            coef = in[i] * q->in[j] * p3d_model->apodize(r);
-                    int base = p3d_model->getDerivTableWeights(r, w);
+                    int base = T.weights(r, w);
                     lo = std::min(lo, base);
                     hi = std::max(hi, base + 3);
                     for (int ell = 0; ell < Nell; ++ell) {
@@ -839,7 +873,8 @@ public:
         if (hi < 0)  return;
 
         double *acc = GL_CCOV[myomp::getThreadNum()].get();
-        p3d_model->contractDerivTable(H.data(), lo, hi, acc);
+        std::fill_n(acc, Ntotal, 0);
+        T.contract(H.data(), Nr, lo, hi, acc);
         for (int i = 0; i < Ntotal; ++i)
             outbins[i] += norm * acc[i];
         #else

@@ -13,6 +13,7 @@
 #include "mathtools/mathutils.hpp"
 #include "io/config_file.hpp"
 #include "qu3d/qu3d_file.hpp"
+#include "qu3d/radial_deriv_table.hpp"
 
 
 #ifndef INTERP_COSMO_2D
@@ -118,9 +119,7 @@ namespace fidcosmo {
             interp1d_pT, interp1d_cfS, interp1d_cfT;
         MultipoleInterpolation xi_ell_T, p3d_ell_T;
 
-        std::vector<double> deriv_table;
-        double deriv_inv_dr = 0;
-        int deriv_nr = 0, deriv_nell = 0;
+        RadialDerivTable deriv_table_;
 
         std::unique_ptr<fidcosmo::FlatLCDM> cosmo;
 
@@ -248,13 +247,12 @@ namespace fidcosmo {
            P_S = P (1 - exp(-k^2 R_L^2)). */
         double getLongScale() const { return rscale_long; }
 
-        /* Pair-pair derivative table. With P_2ell(k) = sum_ik theta W_ik(k),
-           it stores for every (ell, node, ik)
+        /* Pair-pair derivative table (see RadialDerivTable). With
+           P_2ell(k) = sum_ik theta W_ik(k), it stores for every (ell, node, ik)
            (-1)^ell * int k^2 W_ik(k) j_2ell(k r) dk  at r = node * dr.
            A pair at separation r contributes
            coef * apodize(r) * P_2ell(mu) * (table interpolated to r) to bin
-           (ell, ik). Callers histogram coef * apodize(r) * P_2ell(mu) * weights
-           into H[ell][node] and contract once with contractDerivTable.
+           (ell, ik).
 
            W(ik, k): band kernel including any 1/k^N factor.
            knots[ik]: sorted points; W_ik is smooth between consecutive knots
@@ -263,42 +261,7 @@ namespace fidcosmo {
         void setupDerivTable(
             int Nell, const BandKernel &W,
             const std::vector<std::vector<double>> &knots);
-        int getDerivTableNodes() const { return deriv_nr; }
-
-        /* Fills w[0..3] with 4-point Lagrange weights; returns first node. */
-        int getDerivTableWeights(double r, double *w) const {
-            const double x = r * deriv_inv_dr;
-            const int base = std::clamp(static_cast<int>(x) - 1, 0, deriv_nr - 4);
-            const double u = x - base;
-            const double um1 = u - 1.0, um2 = u - 2.0, um3 = u - 3.0;
-            w[0] = -um1 * um2 * um3 / 6.0;
-            w[1] = u * um2 * um3 / 2.0;
-            w[2] = -u * um1 * um3 / 2.0;
-            w[3] = u * um1 * um2 / 6.0;
-            return base;
-        }
-
-        /* acc[ell * Nk + ik] += sum_node H[ell * nr + node] * table, for
-           nodes in [lo, hi]. */
-        void contractDerivTable(
-                const double *H, int lo, int hi, double *acc
-        ) const {
-            const int Nell = deriv_nell, Nk = getNk();
-            for (int ell = 0; ell < Nell; ++ell) {
-                double *a = acc + ell * Nk;
-                for (int node = lo; node <= hi; ++node) {
-                    const double h = H[ell * deriv_nr + node];
-                    const double *t =
-                        deriv_table.data() + (ell * deriv_nr + node) * Nk;
-                    #pragma omp simd
-                    for (int ik = 0; ik < Nk; ++ik)
-                        a[ik] += h * t[ik];
-                }
-            }
-        }
-        int getNell() const { return deriv_nell; }
-        int getNtotal() const { return deriv_nell * bins::NUMBER_OF_K_BANDS; }
-        int getNk() const { return bins::NUMBER_OF_K_BANDS; }
+        const RadialDerivTable& getDerivTable() const { return deriv_table_; }
 
         void write(ioh::Qu3dFile *out);
     };
