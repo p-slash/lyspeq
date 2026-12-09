@@ -294,7 +294,7 @@ ArinyoP3DModel::ArinyoP3DModel(ConfigFile &config) : _varlss(0) {
     for (int i = 0; i < nz; ++i) {
         double z1 = z1_i + dz * i;
         growth[i] = cosmo->getLinearGrowth(z1) / _D_pivot
-                    * pow(z1 / 3.4, alpha_F);
+                    * pow(z1 / _z1_pivot, alpha_F);
     }
     interp_growth = std::make_unique<DiscreteCubicInterpolation1D>(
         z1_i, dz, nz, &growth[0]);
@@ -616,8 +616,7 @@ double ArinyoP3DModel::getMetalTerm(
 
     for (const auto &[bbeta_m1, dr_m1] : bbeta_dr_pair_metals)
         for (const auto &[bbeta_m2, dr_m2] : bbeta_dr_pair_metals)
-            result += 2.0 * bbeta_m1 * bbeta_m2
-                      * cos(kz * (dr_m1 - dr_m2)) * dfog;
+            result += bbeta_m1 * bbeta_m2 * cos(kz * (dr_m1 - dr_m2)) * dfog;
 
     return result;
 }
