@@ -407,9 +407,7 @@ public:
         const int Ntotal = T.ntotal(), Nr = T.nodes();
 
         // Thread-local histogram; only [lo, hi] is touched and reset.
-        thread_local std::vector<double> H;
-        if (static_cast<int>(H.size()) < Nr)
-            H.assign(Nr, 0.0);
+        thread_local auto H = std::make_unique<double[]>(Nr);
 
         int lo = 0, hi = 3;
         double w[4];
@@ -425,7 +423,7 @@ public:
                 const double r = fabs(chi[j] - chi[i]), c = ci * in[j];
                 const int base = T.weights(r, w);
                 hi = std::max(hi, base + 3);
-                double *h = H.data() + base;
+                double *h = H.get() + base;
                 h[0] += c * w[0];
                 h[1] += c * w[1];
                 h[2] += c * w[2];
@@ -435,8 +433,8 @@ public:
 
         double *acc = GL_CCOV[myomp::getThreadNum()].get();
         std::fill_n(acc, Ntotal, 0);
-        T.contract(H.data(), 0, lo, hi, acc);
-        std::fill(H.begin() + lo, H.begin() + hi + 1, 0.0);
+        T.contract(H.get(), 0, lo, hi, acc);
+        std::fill(H.get() + lo, H.get() + hi + 1, 0.0);
 
         for (int i = 0; i < Ntotal; ++i)
             outbins[i] += norm * acc[i];
@@ -836,7 +834,7 @@ public:
 
         // Pairs are histogrammed in r (with interpolation weights) per
         // multipole, then contracted once with the table over k-bins.
-        std::vector<double> H(static_cast<size_t>(Nell) * Nr, 0.0);
+        thread_local auto H = std::make_unique<double[]>(Nell * Nr);
         int lo = Nr, hi = -1;
         double w[4];
 
@@ -860,7 +858,7 @@ public:
                     hi = std::max(hi, base + 3);
                     for (int ell = 0; ell < Nell; ++ell) {
                         double c = coef * legendre(2 * ell, mu);
-                        double *h = H.data() + static_cast<size_t>(ell) * Nr + base;
+                        double *h = H.get() + static_cast<size_t>(ell) * Nr + base;
                         h[0] += c * w[0];
                         h[1] += c * w[1];
                         h[2] += c * w[2];
@@ -874,7 +872,8 @@ public:
 
         double *acc = GL_CCOV[myomp::getThreadNum()].get();
         std::fill_n(acc, Ntotal, 0);
-        T.contract(H.data(), Nr, lo, hi, acc);
+        T.contract(H.get(), Nr, lo, hi, acc);
+        std::fill(H.get() + lo, H.get() + hi + 1, 0.0);
         for (int i = 0; i < Ntotal; ++i)
             outbins[i] += norm * acc[i];
         #else
