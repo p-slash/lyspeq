@@ -225,7 +225,7 @@ void Qu3DEstimator::constructDerivTableBD() {
 
     /* Must match the mesh derivative it is subtracted from: with pair-pair
        derivatives the mesh carries only the long-range part. */
-    const double rl2 = bins::USE_PAIR_PAIR_DERIVATIVES
+    const double rl2 = bins::USE_PP_DERIVATIVES
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
 
     auto kernel = [&window, rl2](int ell, int ik, double k) {

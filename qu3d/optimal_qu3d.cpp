@@ -58,7 +58,7 @@ constexpr bool INPLACE_FFT = true;
 namespace bins {
     int NUMBER_OF_MULTIPOLES = 0, NUMBER_OF_P_BANDS = 0, N_KNPELL = 0;
     double DK_BIN = 0;
-    bool BINNING_IS_TOPHAT = true, USE_PAIR_PAIR_DERIVATIVES = false;
+    bool BINNING_IS_TOPHAT = true, USE_PP_DERIVATIVES = false;
     std::function<void(double, double, double, double*)> pellBinningFunction;
     /* Bins val into a single k spectrum output[ik] (no mu dependence).
        Used by the Yamamoto estimator, which applies the Legendre
@@ -159,7 +159,7 @@ namespace bins {
             kBinningFunction = _triangular_binning_k;
             getBinWeight = _triangular_binweight;
         }
-        if (USE_PAIR_PAIR_DERIVATIVES) {
+        if (USE_PP_DERIVATIVES) {
             /* Short/long split mirrors the covariance: the pair-pair table
                carries W(k) (1 - exp(-k^2 R_L^2)) (compact in r, like xi_S),
                the mesh carries W(k) exp(-k^2 R_L^2). */
@@ -970,7 +970,7 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     p3d_model->calcVarLss(pp_enabled);
     LOG::LOGGER.STD("VarLSS: %.3e.\n", p3d_model->getVarLss());
     logPmodel();
-    bins::USE_PAIR_PAIR_DERIVATIVES = config.getInteger("UsePairPairDerivatives") > 0;
+    bins::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
     bins::setBinningFunctions(
         config.getInteger("PowerSpectrumBinningMethod"),
         config.getInteger("EstimateKtoNPower"));
@@ -1011,10 +1011,10 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     if (CONT_MARG_ENABLED && !end_imm)
         _createRmatFiles(unique_prefix);
     
-    /* Pair-pair derivatives make the estimator cross-sightline only: the
+    /* PP derivatives make the estimator cross-sightline only: the
        long-range mesh part must have its within-sightline pairs removed. */
     if ((config.getInteger("SubtractBDDerivatives") > 0)
-            || bins::USE_PAIR_PAIR_DERIVATIVES)
+            || bins::USE_PP_DERIVATIVES)
         constructDerivTableBD();
 }
 
@@ -1644,7 +1644,7 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
         &mesh, other, predeconvolve_cic_window);
 
     // With pair-pair derivatives, the mesh carries only the long-range part.
-    const double rl2 = bins::USE_PAIR_PAIR_DERIVATIVES
+    const double rl2 = bins::USE_PP_DERIVATIVES
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
 
     const int nmax = bins::NUMBER_OF_P_BANDS;
@@ -1716,7 +1716,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
     reverseInterpolate(mesh);
     mesh.rawFftX2K();
 
-    const double rl2 = bins::USE_PAIR_PAIR_DERIVATIVES
+    const double rl2 = bins::USE_PP_DERIVATIVES
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
 
     /* Copy the unweighted A_0 into mesh_ya: it is the n = 0 moment.
@@ -1852,7 +1852,7 @@ void Qu3DEstimator::multiplyDerivVectors(
         subtractDerivBD(lout);
 
     /* Short-range part between different sightlines. */
-    if (bins::USE_PAIR_PAIR_DERIVATIVES) {
+    if (bins::USE_PP_DERIVATIVES) {
         const int nmax = bins::NUMBER_OF_P_BANDS;
         #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 1)
         for (auto &qso : quasars)

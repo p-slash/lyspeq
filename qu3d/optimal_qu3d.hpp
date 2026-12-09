@@ -80,7 +80,7 @@ const config_map qu3d_default_parameters ({
     {"DeconvolveCICWindow", "-1"}, {"MixtureFactorForAs", "1.0"},
     {"ReverseInterpolationThreadNum", "3"}, {"KeepMatricesInMemory", "0"},
     {"PowerSpectrumBinningMethod", "1"}, {"EstimateKtoNPower", "2"},
-    {"UsePairPairDerivatives", "-1"}, {"UseYamamotoDerivatives", "-1"}
+    {"UsePpDerivatives", "-1"}, {"UseYamamotoDerivatives", "-1"}
 });
 
 
