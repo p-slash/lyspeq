@@ -221,7 +221,7 @@ target_include_directories(testYamamotoBianchi PRIVATE ${CMAKE_SOURCE_DIR})
 add_executable(testRadialDerivTable
     tests/test_radial_deriv_table.cpp qu3d/radial_deriv_table.cpp)
 target_include_directories(testRadialDerivTable PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(testRadialDerivTable PRIVATE GSL::gsl MY_BLAS_INTERFACE)
+target_link_libraries(testRadialDerivTable PRIVATE OpenMP::OpenMP_CXX GSL::gsl MY_BLAS_INTERFACE)
 
 add_executable(testNeighborSearch tests/test_neighbors.cpp)
 target_include_directories(testNeighborSearch PRIVATE ${CMAKE_SOURCE_DIR})

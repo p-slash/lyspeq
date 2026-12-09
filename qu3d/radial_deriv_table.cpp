@@ -5,6 +5,7 @@
 #include <gsl/gsl_integration.h>
 #include <gsl/gsl_sf_bessel.h>
 
+#include "core/omp_manager.hpp"
 #include "qu3d/radial_deriv_table.hpp"
 
 namespace {
