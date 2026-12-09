@@ -1015,7 +1015,7 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
        long-range mesh part must have its within-sightline pairs removed. */
     if ((config.getInteger("SubtractBDDerivatives") > 0)
             || bins::USE_PAIR_PAIR_DERIVATIVES)
-        constructInterpsDerivBD();
+        constructDerivTableBD();
 }
 
 void Qu3DEstimator::reverseInterpolate(RealField3D &m) {
@@ -1602,13 +1602,11 @@ void Qu3DEstimator::multDerivMatrixVec(int i) {
 
     mesh.rawFftK2X();
 
-    if (!interps1d_deriv_bd.empty()) {
-        auto interp = interps1d_deriv_bd[i].get();
-
+    if (!deriv_bd_table.empty()) {
         // Will need the input +- 1 x growth here which is in residual
         #pragma omp parallel for schedule(dynamic, 4)
         for (auto &qso : quasars)
-            qso->subtractDerivBDFromTruthIsig(mesh, interp);
+            qso->subtractDerivBDFromTruthIsig(mesh, deriv_bd_table, i);
     }
     else {
         #pragma omp parallel for schedule(dynamic, 4)
@@ -1850,7 +1848,7 @@ void Qu3DEstimator::multiplyDerivVectors(
 
     // Subtract the same-sightline contributions: Cross-forest estimator if
     // MaxConjGradSteps is 0 (BlockDiagonal Solution)
-    if (!interps1d_deriv_bd.empty())
+    if (!deriv_bd_table.empty())
         subtractDerivBD(lout);
 
     /* Short-range part between different sightlines. */
@@ -1882,12 +1880,8 @@ void Qu3DEstimator::subtractDerivBD(double *mesh_estimate) {
 
     const int nmax = bins::NUMBER_OF_P_BANDS;
     #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 4)
-    for (auto &qso : quasars) {
-        for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i) {
-            auto interp = interps1d_deriv_bd[i].get();
-            lout[i] += qso->multDerivativeBD(interp);
-        }
-    }
+    for (auto &qso : quasars)
+        qso->multDerivativeBD(deriv_bd_table, lout);
 
     for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i)
         mesh_estimate[i] -= lout[i];

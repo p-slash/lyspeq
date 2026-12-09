@@ -106,9 +106,8 @@ class Qu3DEstimator
     std::vector<MyRNG> rngs;
     RealField3D mesh, mesh_rnd, mesh_fh, mesh_ya;
     std::unique_ptr<yama::YamamotoBianchiTerms> yamamoto;
-    std::vector<
-        std::unique_ptr<DiscreteCubicInterpolation1D>
-    > interps1d_deriv_bd;
+    /* Within-sightline (BD) derivative table; empty when not used. */
+    RadialDerivTable deriv_bd_table;
 
     std::unique_ptr<double[]>
         mc1, mc2, mesh_z1_values,
@@ -195,7 +194,7 @@ public:
     void testSymmetry();
     void estimateMaxEvals();
     void estimateMinMaxEvalsAs();
-    void constructInterpsDerivBD();
+    void constructDerivTableBD();
     double estimateFrobeniusNormAs(double m=0);
 
     // These are in original source file

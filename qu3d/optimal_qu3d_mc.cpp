@@ -755,7 +755,7 @@ void Qu3DEstimator::estimateFisherDirect() {
         // Note mesh_rnd.iasgn_window_z2 is update in the beginning of this
         // function with correct normalization.
         mesh_rnd.sharpen2();
-        if (!interps1d_deriv_bd.empty()) {
+        if (!deriv_bd_table.empty()) {
             // Save in * growth into residual for later access in multDerivMatrixVec
             #pragma omp parallel for
             for (auto &qso : quasars)
