@@ -98,7 +98,7 @@ namespace fidcosmo {
     });
 
     const config_map other_settings_default_parameters ({
-        {"TurnoffSpectrographResolution", "0"},
+        {"TurnoffSpectrographResolution", "1"},
         {"TurnoffRedshiftEvolution", "0"}
     });
 

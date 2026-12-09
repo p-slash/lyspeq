@@ -61,7 +61,7 @@
  */
 const config_map qu3d_default_parameters ({
     {"NGRID_X", "1024"}, {"NGRID_Y", "256"}, {"NGRID_Z", "64"},
-    {"MatchCellSizeOfZToXY", "-1"}, {"UseTscInterpolation", "-1"},
+    {"MatchCellSizeOfZToXY", "-1"}, {"UseTscInterpolation", "1"},
     {"TurnOnPpCovariance", "-1"}, {"NumberOfMultipoles", "4"},
     {"SubtractBDDerivatives", "-1"},
     {"MaxConjGradSteps", "5"}, {"MaxMonteCarlos", "100"},
@@ -77,7 +77,7 @@ const config_map qu3d_default_parameters ({
     {"EstimateMaxEigenValues", "-1"}, {"TestSymmetry", "-1"}, {"Seed", "6722"},
     {"PadeOrder", "4"}, {"ShrinkFactorForSqrt", "0.0"},
     {"TestHsqrt", "-1"}, {"UniquePrefixTmp", ""}, {"NeighborsCache", ""},
-    {"DeconvolveCICWindow", "-1"}, {"MixtureFactorForAs", "1.0"},
+    {"DeconvolveCICWindow", "1"}, {"MixtureFactorForAs", "1.0"},
     {"ReverseInterpolationThreadNum", "3"}, {"KeepMatricesInMemory", "0"},
     {"PowerSpectrumBinningMethod", "1"}, {"EstimateKtoNPower", "2"},
     {"UsePpDerivatives", "-1"}, {"UseYamamotoDerivatives", "-1"}
