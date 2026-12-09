@@ -93,7 +93,7 @@ public:
         if (num_outliers > 0)
             LOG::LOGGER.STD(
                 "WARNING::CosmicQuasar::CosmicQuasar::"
-                "Found %d outlier pixels in %d.\n",
+                "Found %d outlier pixels in %ld.\n",
                 num_outliers, qFile->id);
 
         qFile->cutBoundary(bins::Z_LOWER_EDGE, bins::Z_UPPER_EDGE);
