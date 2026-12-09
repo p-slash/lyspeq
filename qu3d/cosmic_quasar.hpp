@@ -19,6 +19,7 @@
 
 #include "qu3d/cosmology_3d.hpp"
 #include "qu3d/contmarg_file.hpp"
+#include "qu3d/neighbor_search.hpp"
 
 // The shift of RA to have continous regions in the sky (for eBOSS: 1.0)
 constexpr double ra_shift = 0.0;
@@ -52,8 +53,9 @@ public:
                               sod_cinv_eta, growth;
     std::unique_ptr<double[]> _rrmat, _icov;
 
-    std::set<size_t> grid_indices;
-    std::set<const CosmicQuasar*, CompareCosmicQuasarPtr<CosmicQuasar>> neighbors;
+    /* Neighbours q with q->qFile->id < qFile->id (each pair is stored once),
+       sorted by id so that sums over neighbours are deterministic. */
+    std::vector<const CosmicQuasar*> neighbors;
     size_t min_x_idx;
 
     CosmicQuasar(const qio::PiccaFile *pf, int hdunum) {
@@ -395,43 +397,75 @@ public:
         }
     }
 
-    double multDerivativeBD(
-            const DiscreteCubicInterpolation1D *interp
-    ) {
-        double *ccov = GL_CCOV[myomp::getThreadNum()].get();
-        double dia = interp->get()[0];
+    /* Within-sightline (BD) derivative, the same algorithm as
+       multPpDerivative: every pair (i, j) on this sightline has mu = 1, so
+       P_2ell(mu) = 1 and one histogram in r is shared by all multipoles.
+       outbins[ell * Nk + ik] += sum_ij in_i in_j T(ell, ik, r_ij) / (2 pi^2).
+       in is multiplied by growth in multiplyDerivVectors. */
+    void multDerivativeBD(const RadialDerivTable &T, double *outbins) {
+        constexpr double norm = 1.0 / (2.0 * MY_PI * MY_PI);
+        const int Ntotal = T.ntotal(), Nr = T.nodes();
+
+        // Thread-local histogram; only [lo, hi] is touched and reset.
+        thread_local auto H = std::make_unique<double[]>(Nr);
+
+        int lo = 0, hi = 3;
+        double w[4];
+
+        // Diagonal: r = 0 lands on node 0 with weights (1, 0, 0, 0).
+        for (int i = 0; i < N; ++i)
+            H[0] += in[i] * in[i];
+
+        // Off-diagonal: (i, j) and (j, i).
         for (int i = 0; i < N; ++i) {
-            ccov[i * (N + 1)] = dia;
+            const double ci = 2.0 * in[i];
             for (int j = i + 1; j < N; ++j) {
-                float rz = chi[j] - chi[i];
-                ccov[j + i * N] = interp->evaluate(rz);
+                const double r = fabs(chi[j] - chi[i]), c = ci * in[j];
+                const int base = T.weights(r, w);
+                hi = std::max(hi, base + 3);
+                double *h = H.get() + base;
+                h[0] += c * w[0];
+                h[1] += c * w[1];
+                h[2] += c * w[2];
+                h[3] += c * w[3];
             }
         }
-        return mxhelp::my_cblas_dsymvdot(in_isig, ccov, search.get(), N);
+
+        double *acc = GL_CCOV[myomp::getThreadNum()].get();
+        std::fill_n(acc, Ntotal, 0);
+        T.contract(H.get(), 0, lo, hi, acc);
+        std::fill(H.get() + lo, H.get() + hi + 1, 0.0);
+
+        for (int i = 0; i < Ntotal; ++i)
+            outbins[i] += norm * acc[i];
     }
 
+    /* truth = isig * growth * (forwardInterpolate(mesh) - D_jj . residual),
+       where D_jj is the within-sightline derivative matrix of band jj:
+       D_ij = T(ell, ik, |chi_i - chi_j|) / (2 pi^2).
+       residual holds the input +- 1 x growth. */
     void subtractDerivBDFromTruthIsig(
-            const RealField3D &mesh, const DiscreteCubicInterpolation1D *interp
+            const RealField3D &mesh, const RadialDerivTable &T, int jj
     ) {
+        constexpr double norm = 1.0 / (2.0 * MY_PI * MY_PI);
+        const int ell = jj / T.nk(), ik = jj % T.nk();
+        const double *res = residual.get();
+
         for (int i = 0; i < N; ++i)
             truth[i] = mesh.forwardInterpolate(r.get() + 3 * i);
 
-        double *ccov = GL_CCOV[myomp::getThreadNum()].get();
-        double dia = interp->get()[0];
+        const double dia = norm * T.eval(ell, ik, 0);
         for (int i = 0; i < N; ++i) {
-            ccov[i * (N + 1)] = dia;
+            truth[i] -= dia * res[i];
             for (int j = i + 1; j < N; ++j) {
-                float rz = chi[j] - chi[i];
-                ccov[j + i * N] = interp->evaluate(rz);
+                const double c = norm * T.eval(ell, ik, fabs(chi[j] - chi[i]));
+                truth[i] -= c * res[j];
+                truth[j] -= c * res[i];
             }
         }
-        // Will need the input +- 1 x growth here which is in residual
-        cblas_dsymv(CblasRowMajor, CblasUpper, N, -1.0,
-                    ccov, N, residual.get(), 1, 1.0, truth, 1);
 
         for (int i = 0; i < N; ++i)
             truth[i] *= isig[i] * growth[i];
-
     }
 
     void cacheCholeskyCov(
@@ -543,110 +577,65 @@ public:
     }
 
     void findGridPoints(const RealField3D &mesh) {
+        /* Only the minimum x index is kept; it orders quasars for locality. */
         min_x_idx = round(r[0] / mesh.dx[0]);
-        for (int i = 0; i < N; ++i) {
+        for (int i = 0; i < N; ++i)
             min_x_idx = std::min(
                 min_x_idx, size_t(round(r[3 * i] / mesh.dx[0])));
-            grid_indices.insert(mesh.getNgpIndex(r.get() + 3 * i));
-        }
     }
 
-    std::set<size_t> findNeighborPixels(
-            const RealField3D &mesh, double radius
-    ) {
-        std::vector<size_t> neighboring_pixels;
-        for (const size_t &i : grid_indices) {
-            auto other = mesh.findNeighboringPixels(i, radius);
-            neighboring_pixels.reserve(neighboring_pixels.size() + other.size());
-            std::move(other.begin(), other.end(),
-                      std::back_inserter(neighboring_pixels));
-            other.clear();
-        }
-
-        std::set<size_t> unique_neighboring_pixels(
-            neighboring_pixels.begin(), neighboring_pixels.end());
-        return unique_neighboring_pixels;
-    }
-
-    void trimNeighbors(
-            double radius2, double radial,
+    /* True if q is a neighbour: at least one pixel pair closer than
+       sqrt(radius2). Optionally removes pairs with low overlap or suspected
+       identical objects (both off by default). The correct way to tackle
+       identical objects would be to coadd them, which is left for later.
+       Symmetric in (this, q). */
+    bool isNeighbor(
+            const CosmicQuasar *q, double radius2, double radial,
             float ratio=0.1, double sep_arcsec=20.0,
             float dist_Mpch=40.0, bool remove_low_overlap=false,
             bool remove_identicals=false
-    ) {
-        /* Removes neighbors with low overlap and self. Also removes neighbors
-        that are suspected be identical. Correct way to tackle identical
-        objects would be to coadd them, but this is hard and left for later.
-        */
-        /* Removes self from neighbors. Self will be treated specially. */
-        neighbors.erase(this);
+    ) const {
+        if (q == this)  return false;
 
         if (remove_identicals) {
-            auto isSameQuasar = [this, &sep_arcsec, &dist_Mpch](
-                    const CosmicQuasar* const &q
-            ) {
-                double sep = acos(vec.cos_angle(q->vec)) * 3600.0 * 180.0 / MY_PI;
-
-                double delta_dis = fabs(_quasar_dist - q->_quasar_dist);
-                return (sep < sep_arcsec) && (delta_dis < dist_Mpch);
-            };
-
-            std::erase_if(neighbors, isSameQuasar);
+            double sep = acos(vec.cos_angle(q->vec)) * 3600.0 * 180.0 / MY_PI;
+            double delta_dis = fabs(_quasar_dist - q->_quasar_dist);
+            if ((sep < sep_arcsec) && (delta_dis < dist_Mpch))
+                return false;
         }
 
-        auto lowOverlap =
-            [this, &radius2, &radial, &ratio, &remove_low_overlap](
-                const CosmicQuasar* const &q
-        ) {
-            int M = q->N, ninc_i = 0, ninc_j = 0;
-            std::set<int> jdxs;
+        const int M = q->N;
+        #ifdef USE_SPHERICAL_DIST
+            const double cos_sep = vec.cos_angle(q->vec);
+            if (!remove_low_overlap)
+                return nbrsearch::isNeighborSpherical(
+                    chi.get(), N, q->chi.get(), M,
+                    cos_sep, radius2);
 
-            #ifdef USE_SPHERICAL_DIST
-                double cos_sep_m1 = vec.cos_angle(q->vec);
-                cos_sep_m1 = 2.0 * (1.0 - cos_sep_m1);
-            #else
-                double ddec = vec.theta - q->vec.theta,
-                       dra = vec.phi - q->vec.phi;
-                double rperp2 = radial * radial * (ddec * ddec + dra * dra);
-                if (rperp2 > radius2)
-                    return true;
-                float rz_max = sqrt(radius2 - rperp2);
-            #endif
+            const double cos_sep_m1 = 2.0 * (1.0 - cos_sep);
+            auto within = [&](int i, int j) {
+                return nbrsearch::r2Spherical(chi[i], q->chi[j], cos_sep_m1) <= radius2;
+            };
+        #else
+            double ddec = vec.theta - q->vec.theta,
+                   dra = vec.phi - q->vec.phi;
+            double rperp2 = radial * radial * (ddec * ddec + dra * dra);
+            if (rperp2 > radius2)
+                return false;
+            const float rz_max = sqrt(radius2 - rperp2);
+            if (!remove_low_overlap)
+                return nbrsearch::anyPairWithinLos(
+                    r.get() + 2, N, q->r.get() + 2, M, rz_max);
 
-            for (int i = 0; i < N; ++i) {
-                bool _in_i = false;
-                for (int j = 0; j < M; ++j) {
-                    #ifdef USE_SPHERICAL_DIST
-                        double dChi = chi[i] - q->chi[j],
-                               eChi = chi[i] * q->chi[j];
-                        double r2 = eChi * (dChi * dChi / eChi + cos_sep_m1);
+            auto within = [&](int i, int j) {
+                return fabsf(q->r[3 * j + 2] - r[3 * i + 2]) < rz_max;
+            };
+        #endif
 
-                        if (r2 <= radius2) {
-                            jdxs.insert(j);
-                            _in_i = true;
-                        }
-                    #else
-                        float rz = fabsf(q->r[3 * j + 2] - r[3 * i + 2]);
-                        if (rz < rz_max) {
-                            jdxs.insert(j);
-                            _in_i = true;
-                        }
-                    #endif
-                }
-
-                if (_in_i)
-                    ++ninc_i;
-            }
-
-            ninc_j = jdxs.size();
-            bool low_overlap = remove_low_overlap;
-            low_overlap &= ninc_i < (N * ratio) || ninc_j < (M * ratio);
-            low_overlap |= ninc_i == 0;
-
-            return low_overlap;
-        };
-
-        std::erase_if(neighbors, lowOverlap);
+        int ninc_i = 0, ninc_j = 0;
+        nbrsearch::overlapCounts(N, M, within, ninc_i, ninc_j);
+        if (ninc_i == 0)  return false;
+        return !((ninc_i < (N * ratio)) || (ninc_j < (M * ratio)));
     }
 
     void constructMarginalization(int order) {
@@ -664,7 +653,7 @@ public:
         std::copy_n(isig, N, uvecs[0].get());  // Zeroth order
         for (int a = 1; a < nvecs; ++a)
             for (int i = 0; i < N; ++i)
-                uvecs[a][i] = isig[i] * pow(log(qFile->wave()[i]), a);
+                uvecs[a][i] = isig[i] * fast_pow(log(qFile->wave()[i]), a);
 
         for (int a = 0; a < nvecs; ++a)
             mxhelp::normalize_vector(N, uvecs[a].get());
@@ -810,7 +799,7 @@ public:
             setCrossCov(q, p3d_model, radial, ccov);
             int M = q->N;
 
-            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
+            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
                         ccov, M, q->in_isig, 1, 1.0, out, 1);
         }
     }
@@ -826,9 +815,71 @@ public:
             setCrossCov(q, p3d_model, radial, ccov);
             int M = q->N;
 
-            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
+            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
                         ccov, M, q->in_isig, 1, 1.0, out, 1);
         }
+    }
+
+    void multPpDerivative(
+            const fidcosmo::ArinyoP3DModel *p3d_model, double *outbins
+    ) {
+        #ifdef USE_SPHERICAL_DIST
+        const RadialDerivTable &T = p3d_model->getDerivTable();
+        const int Ntotal = T.ntotal();
+        const int Nell = T.nell();
+        const int Nr = T.nodes();
+        // Factor 2 accounts for the symmetric (q, this) pairs.
+        constexpr double norm = 2.0 / (2.0 * MY_PI * MY_PI);
+        const float rmax = p3d_model->getRmax();
+
+        // Pairs are histogrammed in r (with interpolation weights) per
+        // multipole, then contracted once with the table over k-bins.
+        thread_local auto H = std::make_unique<double[]>(Nell * Nr);
+        int lo = Nr, hi = -1;
+        double w[4];
+
+        for (const CosmicQuasar* q : neighbors) {
+            double cos_sep = vec.cos_angle(q->vec);
+            float  sin_half2 = std::max(0.0, (1.0 - cos_sep) / 2.0),
+                   cos_half = sqrt((1.0 + cos_sep) / 2.0);
+            int M = q->N;
+
+            for (int i = 0; i < N; ++i) {
+                float a = 4.0f * sin_half2 * chi[i];
+                for (int j = 0; j < M; ++j) {
+                    float dchi = q->chi[j] - chi[i];
+                    float r = sqrtf(dchi * dchi + a * q->chi[j]);
+                    if (r >= rmax)  continue;
+
+                    double mu = (r > 0) ? fabsf(dchi) * cos_half / r : 0.0,
+                           coef = in[i] * q->in[j] * p3d_model->apodize(r);
+                    int base = T.weights(r, w);
+                    lo = std::min(lo, base);
+                    hi = std::max(hi, base + 3);
+                    for (int ell = 0; ell < Nell; ++ell) {
+                        double c = coef * legendre(2 * ell, mu);
+                        double *h = H.get() + static_cast<size_t>(ell) * Nr + base;
+                        h[0] += c * w[0];
+                        h[1] += c * w[1];
+                        h[2] += c * w[2];
+                        h[3] += c * w[3];
+                    }
+                }
+            }
+        }
+
+        if (hi < 0)  return;
+
+        double *acc = GL_CCOV[myomp::getThreadNum()].get();
+        std::fill_n(acc, Ntotal, 0);
+        T.contract(H.get(), Nr, lo, hi, acc);
+        std::fill(H.get() + lo, H.get() + hi + 1, 0.0);
+        for (int i = 0; i < Ntotal; ++i)
+            outbins[i] += norm * acc[i];
+        #else
+        throw std::runtime_error(
+            "CosmicQuasar::multPpDerivative: Equirectangular projection not implemented yet.");
+        #endif
     }
 
     static void allocCcov(size_t size) {

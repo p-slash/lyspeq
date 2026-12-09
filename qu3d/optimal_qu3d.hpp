@@ -10,6 +10,7 @@
 #include "io/config_file.hpp"
 #include "qu3d/cosmic_quasar.hpp"
 #include "qu3d/qu3d_file.hpp"
+#include "qu3d/yamamoto_bianchi.hpp"
 
 /**
  * Default configuration parameters for Qu3DEstimator.
@@ -60,7 +61,7 @@
  */
 const config_map qu3d_default_parameters ({
     {"NGRID_X", "1024"}, {"NGRID_Y", "256"}, {"NGRID_Z", "64"},
-    {"MatchCellSizeOfZToXY", "-1"}, {"UseTscInterpolation", "-1"},
+    {"MatchCellSizeOfZToXY", "-1"}, {"UseTscInterpolation", "1"},
     {"TurnOnPpCovariance", "-1"}, {"NumberOfMultipoles", "4"},
     {"SubtractBDDerivatives", "-1"},
     {"MaxConjGradSteps", "5"}, {"MaxMonteCarlos", "100"},
@@ -76,9 +77,10 @@ const config_map qu3d_default_parameters ({
     {"EstimateMaxEigenValues", "-1"}, {"TestSymmetry", "-1"}, {"Seed", "6722"},
     {"PadeOrder", "4"}, {"ShrinkFactorForSqrt", "0.0"},
     {"TestHsqrt", "-1"}, {"UniquePrefixTmp", ""}, {"NeighborsCache", ""},
-    {"DeconvolveCICWindow", "-1"}, {"MixtureFactorForAs", "1.0"},
+    {"DeconvolveCICWindow", "1"}, {"MixtureFactorForAs", "1.0"},
     {"ReverseInterpolationThreadNum", "3"}, {"KeepMatricesInMemory", "0"},
-    {"PowerSpectrumBinningMethod", "1"}, {"EstimateKtoNPower", "2"}
+    {"PowerSpectrumBinningMethod", "1"}, {"EstimateKtoNPower", "2"},
+    {"UsePpDerivatives", "-1"}, {"UseYamamotoDerivatives", "-1"}
 });
 
 
@@ -87,6 +89,9 @@ class Qu3DEstimator
     ConfigFile &config;
 
     bool pp_enabled, absolute_tolerance, predeconvolve_cic_window;
+    /* Local line-of-sight (Yamamoto) multipoles on the mesh, computed with
+       Cartesian moments (Bianchi et al. 2015). Spherical coordinates only. */
+    bool use_yamamoto = false;
     int max_conj_grad_steps, max_monte_carlos, pade_order;
     double tolerance, mc_tol, radius, rscale_factor, effective_chi;
     double shrink_factor_for_sqrt, mixture_factor_for_as;
@@ -99,10 +104,10 @@ class Qu3DEstimator
     std::unique_ptr<ioh::Qu3dFile> result_file;
 
     std::vector<MyRNG> rngs;
-    RealField3D mesh, mesh_rnd, mesh_fh;
-    std::vector<
-        std::unique_ptr<DiscreteCubicInterpolation1D>
-    > interps1d_deriv_bd;
+    RealField3D mesh, mesh_rnd, mesh_fh, mesh_ya;
+    std::unique_ptr<yama::YamamotoBianchiTerms> yamamoto;
+    /* Within-sightline (BD) derivative table; empty when not used. */
+    RadialDerivTable deriv_bd_table;
 
     std::unique_ptr<double[]>
         mc1, mc2, mesh_z1_values,
@@ -189,7 +194,7 @@ public:
     void testSymmetry();
     void estimateMaxEvals();
     void estimateMinMaxEvalsAs();
-    void constructInterpsDerivBD();
+    void constructDerivTableBD();
     double estimateFrobeniusNormAs(double m=0);
 
     // These are in original source file
@@ -200,10 +205,16 @@ public:
     /* Multiply each quasar's *in pointer and save to *out pointer.
        (I + N^-1/2 S N^-1/2) z = out */
     void multiplyCovVector(bool mesh_enabled=true);
+    void multiplyDerivVectorsMesh(
+        double *lout, const RealField3D *other=nullptr
+    );
     void multiplyDerivVectors(
         double *o1, double *o2,
         double *lout=nullptr, const RealField3D *other=nullptr
     );
+    /* Same as multiplyDerivVectorsMesh with the Legendre weight evaluated
+       with each pixel's own line of sight: P_2ell(k^ . x^). */
+    void multiplyDerivVectorsMeshYamamoto(double *lout);
     void subtractDerivBD(double *mesh_estimate);
 
     /* Reverse interopates qso->in onto the mesh */
@@ -212,6 +223,8 @@ public:
     void reverseInterpolateZ(RealField3D &m);
     /* Reverse interopates qso->in x qso->isig onto the mesh */
     void reverseInterpolateIsig(RealField3D &m);
+    /* Reverse interpolates qso->in times x^alpha (Yamamoto moment a) */
+    void reverseInterpolateLosYamamoto(RealField3D &m, const std::array<int, 3> &powers);
     /* Returns -1 for zero-curvature check */
     double updateY(double residual_norm2, bool check_curvature=false);
     /* Uses qso->y.get() as input to updateYMatrixVectorFunction. 

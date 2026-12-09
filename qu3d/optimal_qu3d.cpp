@@ -1,4 +1,5 @@
 #include <unordered_map>
+#include <sys/resource.h>
 
 #include <gsl/gsl_errno.h>
 
@@ -9,7 +10,7 @@
 #include "core/mpi_manager.hpp"
 #include "core/progress.hpp"
 #include "mathtools/stats.hpp"
-#include "mathtools/fourier_integrator.hpp"
+#include <gsl/gsl_integration.h>
 #include "io/logger.hpp"
 
 namespace specifics {
@@ -35,7 +36,16 @@ std::unordered_map<std::string, std::pair<int, double>> timings{
 };
 
 /* Internal variables */
-std::unordered_map<size_t, std::vector<const CosmicQuasar*>> idx_quasar_map;
+/* Peak resident set size of this process in MB. */
+double peakRssMB() {
+    struct rusage usage;
+    getrusage(RUSAGE_SELF, &usage);
+    #ifdef __APPLE__
+    return usage.ru_maxrss / (1024.0 * 1024.0);  // bytes
+    #else
+    return usage.ru_maxrss / 1024.0;  // kilobytes
+    #endif
+}
 
 const fidcosmo::FlatLCDM *cosmo;
 std::unique_ptr<fidcosmo::ArinyoP3DModel> p3d_model;
@@ -48,11 +58,15 @@ constexpr bool INPLACE_FFT = true;
 namespace bins {
     int NUMBER_OF_MULTIPOLES = 0, NUMBER_OF_P_BANDS = 0, N_KNPELL = 0;
     double DK_BIN = 0;
-    bool BINNING_IS_TOPHAT = true;
+    bool BINNING_IS_TOPHAT = true, USE_PP_DERIVATIVES = false;
     std::function<void(double, double, double, double*)> pellBinningFunction;
+    /* Bins val into a single k spectrum output[ik] (no mu dependence).
+       Used by the Yamamoto estimator, which applies the Legendre
+       coefficients after binning. */
+    std::function<void(double, double, double*)> kBinningFunction;
     std::function<double(int, double)> getBinWeight;
     inline double knpower(double k) {
-        return N_KNPELL == 0 ? 1.0 : std::pow(k, N_KNPELL);
+        return N_KNPELL == 0 ? 1.0 : fast_pow(k, N_KNPELL);
     }
 
     // The following binning functions assume you have checked for boundary!
@@ -86,6 +100,24 @@ namespace bins {
         }
     }
 
+    void _tophat_binning_k(double val, double kt, double *output) {
+        int ik = (kt - KBAND_EDGES[0]) / DK_BIN;
+        output[ik] += val / knpower(kt);
+    }
+
+    void _triangular_binning_k(double val, double kt, double *output) {
+        int ik = (kt - KBAND_EDGES[0]) / DK_BIN, ik2;
+        if (kt > KBAND_CENTERS[ik])
+            ik2 = std::min(NUMBER_OF_K_BANDS - 1, ik + 1);
+        else
+            ik2 = std::max(0, ik - 1);
+
+        double bin2_weight = fabs(kt - KBAND_CENTERS[ik]) / DK_BIN;
+        val /= knpower(kt);
+        output[ik]  += val * (1.0 - bin2_weight);
+        output[ik2] += val * bin2_weight;
+    }
+
     double _tophat_binweight(int ik, double kt) {
         const double kcenter = KBAND_CENTERS[ik];
         double t = fabs(kt - kcenter);
@@ -109,6 +141,8 @@ namespace bins {
             return iknpower * (1.0 - fabs(kt - kcenter) / DK_BIN);
     }
 
+    std::vector<std::vector<double>> getBinKnots();
+
     void setBinningFunctions(int j, int m_pellkm) {
         BINNING_IS_TOPHAT = j == 0;
         N_KNPELL = m_pellkm;
@@ -117,11 +151,28 @@ namespace bins {
                         BINNING_IS_TOPHAT ? "tophat" : "triangular", N_KNPELL);
         if (BINNING_IS_TOPHAT) {
             pellBinningFunction = _tophat_binning;
+            kBinningFunction = _tophat_binning_k;
             getBinWeight = _tophat_binweight;
         }
         else {
             pellBinningFunction = _triangular_binning;
+            kBinningFunction = _triangular_binning_k;
             getBinWeight = _triangular_binweight;
+        }
+        if (USE_PP_DERIVATIVES) {
+            /* Short/long split mirrors the covariance: the pair-pair table
+               carries W(k) (1 - exp(-k^2 R_L^2)) (compact in r, like xi_S),
+               the mesh carries W(k) exp(-k^2 R_L^2). */
+            const double rl = p3d_model->getLongScale();
+            LOG::LOGGER.STD("Caching short-range pair-pair derivatives for %d "
+                            "multipoles and %d k-bands (R_L = %.2f).\n",
+                            NUMBER_OF_MULTIPOLES, NUMBER_OF_K_BANDS, rl);
+            auto shortKernel = [rl](int ik, double k) {
+                double x = k * rl;
+                return getBinWeight(ik, k) * (-std::expm1(-x * x));
+            };
+            p3d_model->setupDerivTable(
+                NUMBER_OF_MULTIPOLES, shortKernel, getBinKnots());
         }
     }
 
@@ -134,6 +185,21 @@ namespace bins {
             kmin = std::max(KBAND_CENTERS[ik] - DK_BIN, KBAND_EDGES[0]);
             kmax = std::min(KBAND_CENTERS[ik] + DK_BIN, KMAX_EDGE);
         }
+    }
+
+    /* Support of each band kernel split where getBinWeight is not smooth:
+       tophat {kmin, kmax}; triangular {kmin, kcenter, kmax}. */
+    std::vector<std::vector<double>> getBinKnots() {
+        std::vector<std::vector<double>> knots(NUMBER_OF_K_BANDS);
+        for (int ik = 0; ik < NUMBER_OF_K_BANDS; ++ik) {
+            double kmin, kmax;
+            getKBinMinMax(ik, kmin, kmax);
+            if (BINNING_IS_TOPHAT)
+                knots[ik] = {kmin, kmax};
+            else
+                knots[ik] = {kmin, KBAND_CENTERS[ik], kmax};
+        }
+        return knots;
     }
 }
 
@@ -193,6 +259,7 @@ void logTimings() {
         LOG::LOGGER.STD(
             "%s: %.2e mins / %d calls\n",
             key.c_str(), value.second, value.first);
+    LOG::LOGGER.STD("Peak RSS: %.0f MB\n", peakRssMB());
 }
 
 
@@ -496,6 +563,19 @@ void Qu3DEstimator::_setupMesh(double radius, double minboxlength) {
     LOG::LOGGER.STD("Mesh cell dimensions are as follows: "
                     "dx = (%.3f, %.3f, %.3f) Mpc/h.\n",
                     mesh.dx[0], mesh.dx[1], mesh.dx[2]);
+    bool kNyquist_ok = true;
+    for (int a = 0; a < 3; ++a) {
+        double kNyquist = 0.75 * MY_PI / mesh.dx[a];
+        if (kNyquist < KMAX_EDGE) {
+            LOG::LOGGER.STD(
+                "0.75 Nyquist frequency (%.3f) < KMAX_EDGE (%.3f) in %c-axis. "
+                "Increase NGRID_%c or decrease KMAX_EDGE.\n",
+                kNyquist, KMAX_EDGE, 'x' + a, 'X' + a);
+            kNyquist_ok = false;
+        }
+    }
+    if (!kNyquist_ok)
+        throw std::runtime_error("Nyquist frequency is below KMAX_EDGE.");
 
     // Shift coordinates of quasars
     LOG::LOGGER.STD("Shifting quasar locations to center the mesh.\n");
@@ -532,67 +612,83 @@ void Qu3DEstimator::_constructMap() {
             return q1->min_x_idx < q2->min_x_idx; }
     );
 
-    for (const auto &qso : quasars)
-        for (const auto &i : qso->grid_indices)
-            idx_quasar_map[i].push_back(qso.get());
-
     t1 = mytime::timer.getTime();
-    LOG::LOGGER.STD("Appending map took %.2f m.\n", t1 - t2);
+    LOG::LOGGER.STD("Sorting took %.2f m. Peak RSS: %.0f MB.\n",
+                    t1 - t2, peakRssMB());
 }
 
 
 void Qu3DEstimator::_findNeighbors() {
-    /* Assumes radius is multiplied by factor. */
+    /* Assumes radius is multiplied by factor. Finds, for each quasar, the
+       quasars with a lower TARGETID that have at least one pixel pair
+       closer than radius. Each pair is stored once.
+
+       1. Bucket sightline directions on a sky grid. Two pixels at chi1, chi2
+          separated by angle theta satisfy r >= 2 chi_min sin(theta / 2), so
+          only directions with chord <= radius / chi_min can be neighbours
+          (equirectangular: angular separation <= radius / radial).
+       2. Exact pixel-pair test with early exit (CosmicQuasar::isNeighbor). */
     double t1 = mytime::timer.getTime(), t2 = 0;
-    double radius2 = radius * radius;
+    const double radius2 = radius * radius;
+    const int nq = quasars.size();
 
-    #pragma omp parallel for schedule(dynamic, 4)
-    for (auto &qso : quasars) {
-        auto neighboring_pixels = qso->findNeighborPixels(mesh, radius);
-
-        for (const size_t &ipix : neighboring_pixels) {
-            auto kumap_itr = idx_quasar_map.find(ipix);
-
-            if (kumap_itr == idx_quasar_map.end())
-                continue;
-
-            qso->neighbors.insert(
-                kumap_itr->second.cbegin(), kumap_itr->second.cend());
-        }
-
-        /* Check if self is in. Should be.
-        long id = qso->qFile->id;
-        const auto it = std::find_if(
-            qso->neighbors.cbegin(), qso->neighbors.cend(),
-            [&id](const auto &q) { return id == q->qFile->id; }
-        );
-
-        if (it == qso->neighbors.cend())
-            LOG::LOGGER.STD("Self not in\n");
-        if (qso->neighbors.contains(qso.get()))
-            LOG::LOGGER.STD("Self is in\n"); */
-
-        qso->trimNeighbors(radius2, effective_chi);
+    std::vector<std::array<double, 3>> pts(nq);
+    double chi_min = std::numeric_limits<double>::max();
+    #pragma omp parallel for reduction(min:chi_min)
+    for (int i = 0; i < nq; ++i) {
+        CosmicQuasar *qso = quasars[i].get();
+        if (qso->N > 0)
+            chi_min = std::min(chi_min, double(
+                *std::min_element(qso->chi.get(), qso->chi.get() + qso->N)));
+        #ifdef USE_SPHERICAL_DIST
+        pts[i] = {qso->vec.r[0], qso->vec.r[1], qso->vec.r[2]};
+        #else
+        pts[i] = {qso->vec.phi, qso->vec.theta, 0};
+        #endif
     }
 
-    // symmetrize neighbors. Should not erase anything.
-    double mean_num_neighbors = 0;
-    for (auto &qso : quasars) {
-        CosmicQuasar* qso_ptr = qso.get();
-        int num_erased = std::erase_if(
-            qso->neighbors, [&qso_ptr](const CosmicQuasar* const &q) {
-                return !q->neighbors.contains(qso_ptr);
+    #ifdef USE_SPHERICAL_DIST
+    const double cell_size = radius / chi_min;
+    #else
+    const double cell_size = radius / effective_chi;
+    #endif
+    nbrsearch::SkyGrid grid(pts, cell_size);
+
+    t2 = mytime::timer.getTime();
+    LOG::LOGGER.STD("  Sky grid with %zu cells (cell size %.3e) took %.2f m.\n",
+                    grid.numCells(), cell_size, t2 - t1);
+
+    size_t num_candidates = 0, num_pairs = 0;
+    #pragma omp parallel for schedule(dynamic, 4) \
+                             reduction(+:num_candidates, num_pairs)
+    for (int i = 0; i < nq; ++i) {
+        CosmicQuasar *qso = quasars[i].get();
+        const long id = qso->qFile->id;
+        std::vector<const CosmicQuasar*> nbrs;
+
+        grid.forEachNear(pts[i], [&](int j) {
+            const CosmicQuasar *q = quasars[j].get();
+            if (q->qFile->id >= id)  return;
+            ++num_candidates;
+            if (qso->isNeighbor(q, radius2, effective_chi))
+                nbrs.push_back(q);
         });
 
-        if (num_erased > 0)  LOG::LOGGER.STD("WARNING: Erased neighbors.\n");
-        mean_num_neighbors += qso->neighbors.size();
+        std::sort(nbrs.begin(), nbrs.end(), CompareCosmicQuasarPtr<CosmicQuasar>());
+        nbrs.shrink_to_fit();
+        num_pairs += nbrs.size();
+        qso->neighbors = std::move(nbrs);
     }
 
-    mean_num_neighbors /= quasars.size();
-    t2 = mytime::timer.getTime();
+    double mean_num_neighbors = double(num_pairs) / nq;
+    double t3 = mytime::timer.getTime();
     LOG::LOGGER.STD(
-        "_findNeighbors took %.2f m. Average number of neighbors: %.3f\n",
-        t2 - t1, mean_num_neighbors);
+        "  Tested %zu candidate pairs, kept %zu (%.1f%%) in %.2f m.\n",
+        num_candidates, num_pairs,
+        100.0 * num_pairs / std::max<size_t>(num_candidates, 1), t3 - t2);
+    LOG::LOGGER.STD(
+        "_findNeighbors took %.2f m. Average number of neighbors: %.3f. "
+        "Peak RSS: %.0f MB.\n", t3 - t1, mean_num_neighbors, peakRssMB());
 
     if (mean_num_neighbors == 0)
         throw std::runtime_error("No neighbors detected even though PP is enabled.");
@@ -693,11 +789,24 @@ void Qu3DEstimator::_readNeighbors(const std::string &neighbors_file) {
     ioh::checkFitsStatus(status);
 
     double mean_num_neighbors = 0;
+    size_t num_missing = 0;
     for (auto &qso : quasars) {
-        for (const long &t : targetid_neighbors_map[qso->qFile->id])
-            qso->neighbors.insert(targetid_pointer_map[t]);
-        mean_num_neighbors += qso->neighbors.size();
+        auto &nbrs = qso->neighbors;
+        nbrs.clear();
+        for (const long &t : targetid_neighbors_map[qso->qFile->id]) {
+            auto it = targetid_pointer_map.find(t);
+            if (it == targetid_pointer_map.end()) { ++num_missing;  continue; }
+            nbrs.push_back(it->second);
+        }
+        std::sort(nbrs.begin(), nbrs.end(), CompareCosmicQuasarPtr<CosmicQuasar>());
+        nbrs.erase(std::unique(nbrs.begin(), nbrs.end()), nbrs.end());
+        nbrs.shrink_to_fit();
+        mean_num_neighbors += nbrs.size();
     }
+
+    if (num_missing > 0)
+        LOG::LOGGER.STD("WARNING: %zu neighbors in the cache are not among the "
+                        "loaded quasars and were skipped.\n", num_missing);
 
     mean_num_neighbors /= quasars.size();
     t2 = mytime::timer.getTime();
@@ -845,9 +954,6 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     shrink_factor_for_sqrt = config.getDouble("ShrinkFactorForSqrt");
     CONT_MARG_ENABLED = specifics::CONT_LOGLAM_MARG_ORDER > -1;
     KEEP_MATRICES_IN_MEMORY = config.getInteger("KeepMatricesInMemory") > 0;
-    bins::setBinningFunctions(
-        config.getInteger("PowerSpectrumBinningMethod"),
-        config.getInteger("EstimateKtoNPower"));
 
     if (CONT_MARG_ENABLED && unique_prefix.empty())
         throw std::invalid_argument("Need UniquePrefixTmp when marginalizing.");
@@ -877,7 +983,24 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     p3d_model->calcVarLss(pp_enabled);
     LOG::LOGGER.STD("VarLSS: %.3e.\n", p3d_model->getVarLss());
     logPmodel();
+    bins::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
+    bins::setBinningFunctions(
+        config.getInteger("PowerSpectrumBinningMethod"),
+        config.getInteger("EstimateKtoNPower"));
 
+    use_yamamoto = config.getInteger("UseYamamotoDerivatives") > 0;
+    #ifndef USE_SPHERICAL_DIST
+    if (use_yamamoto) {
+        LOG::LOGGER.STD("UseYamamotoDerivatives is ignored: the equirectangular "
+                        "projection already has the line of sight along z.\n");
+        use_yamamoto = false;
+    }
+    #endif
+    if (use_yamamoto) {
+        yamamoto = std::make_unique<yama::YamamotoBianchiTerms>(bins::NUMBER_OF_MULTIPOLES);
+        LOG::LOGGER.STD("Using Yamamoto derivatives on the mesh. "
+                        "Number of FFTs: %d\n", yamamoto->getNumFfts());
+    }
 
     _openResultsFile();
 
@@ -902,8 +1025,11 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     if (CONT_MARG_ENABLED && !end_imm)
         _createRmatFiles(unique_prefix);
     
-    if (config.getInteger("SubtractBDDerivatives") > 0)
-        constructInterpsDerivBD();
+    /* PP derivatives make the estimator cross-sightline only: the
+       long-range mesh part must have its within-sightline pairs removed. */
+    if ((config.getInteger("SubtractBDDerivatives") > 0)
+            || bins::USE_PP_DERIVATIVES)
+        constructDerivTableBD();
 }
 
 void Qu3DEstimator::reverseInterpolate(RealField3D &m) {
@@ -947,6 +1073,27 @@ void Qu3DEstimator::reverseInterpolateIsig(RealField3D &m) {
     for (const auto &qso : quasars) {
         for (int i = 0; i < qso->N; ++i)
             m.reverseInterpolate(qso->r.get() + 3 * i, qso->in_isig[i]);
+    }
+
+    dt = mytime::timer.getTime() - dt;
+    ++timings["rInterp"].first;
+    timings["rInterp"].second += dt;
+}
+
+
+void Qu3DEstimator::reverseInterpolateLosYamamoto(
+        RealField3D &m, const std::array<int, 3> &powers
+) {
+    /* Every pixel of a quasar shares its line of sight, which is the
+       quasar's unit vector (observer at the origin before the mesh shift). */
+    double dt = mytime::timer.getTime();
+    m.zero_field_x();
+
+    #pragma omp parallel for num_threads(RINTERP_NTHREADS)
+    for (const auto &qso : quasars) {
+        const double w = yama::getHatWeight(qso->vec.r, powers);
+        for (int i = 0; i < qso->N; ++i)
+            m.reverseInterpolate(qso->r.get() + 3 * i, w * qso->in[i]);
     }
 
     dt = mytime::timer.getTime() - dt;
@@ -1469,13 +1616,11 @@ void Qu3DEstimator::multDerivMatrixVec(int i) {
 
     mesh.rawFftK2X();
 
-    if (!interps1d_deriv_bd.empty()) {
-        auto interp = interps1d_deriv_bd[i].get();
-
+    if (!deriv_bd_table.empty()) {
         // Will need the input +- 1 x growth here which is in residual
         #pragma omp parallel for schedule(dynamic, 4)
         for (auto &qso : quasars)
-            qso->subtractDerivBDFromTruthIsig(mesh, interp);
+            qso->subtractDerivBDFromTruthIsig(mesh, deriv_bd_table, i);
     }
     else {
         #pragma omp parallel for schedule(dynamic, 4)
@@ -1488,20 +1633,15 @@ void Qu3DEstimator::multDerivMatrixVec(int i) {
 }
 
 
-void Qu3DEstimator::multiplyDerivVectors(
-        double *o1, double *o2, double *lout, const RealField3D *other
+void Qu3DEstimator::multiplyDerivVectorsMesh(
+       double *lout, const RealField3D *other
 ) {
-    /* Adds current results into o1 (+=). If o2 is nullptr, the operations is
-       directly performed on o1. Otherwise, current results first saved into
-       a local array, then o1 += lout, and o2 += lout * lout.
-
-       If you pass lout != nullptr, current results are saved into this array.
-    */
+    // Assumes lout is filled with zeros.
     static size_t
     mesh_kz_max = std::min(
         size_t(ceil(KMAX_EDGE / mesh.k_fund[2])), mesh.ngrid_kz),
     mesh_kz_min = ceil(specifics::MIN_KZ / mesh.k_fund[2]);
-    static auto _lout = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
+
     static auto _spectroWindow2 = [this]() {
         auto ptr = std::make_unique<double[]>(mesh.ngrid_kz);
         for (size_t i = 0; i < mesh.ngrid_kz; ++i) {
@@ -1510,19 +1650,16 @@ void Qu3DEstimator::multiplyDerivVectors(
         return ptr;
     }();
 
-    double dt = mytime::timer.getTime();
-
-    /* Evolve with Z, save C^-1 . v (in) into mesh  & FFT */
-    reverseInterpolateZ(mesh);
+    /* save C^-1 . v (in) into mesh  & FFT */
+    reverseInterpolate(mesh);
     mesh.rawFftX2K();
-
-    if (lout == nullptr)
-        lout = (o2 == nullptr) ? o1 : _lout.get();
-
-    std::fill_n(lout, bins::NUMBER_OF_P_BANDS, 0);
 
     std::function<double(size_t, size_t)> my_norm = RealField3D::getNormFunc(
         &mesh, other, predeconvolve_cic_window);
+
+    // With pair-pair derivatives, the mesh carries only the long-range part.
+    const double rl2 = bins::USE_PP_DERIVATIVES
+        ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
 
     const int nmax = bins::NUMBER_OF_P_BANDS;
     #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 4)
@@ -1540,20 +1677,201 @@ void Qu3DEstimator::multiplyDerivVectors(
             if ((jz == 0) && (jxy == 0))
                 continue;
 
-            double kz = jz * mesh.k_fund[2], kt = sqrt(kz * kz + kperp), mu;
+            double kz = jz * mesh.k_fund[2], kt2 = kz * kz + kperp,
+                   kt = sqrt(kt2), mu;
             if (kt < bins::KBAND_EDGES[0])  continue;
             if (kt >= KMAX_EDGE)  break;
 
             mu = kz / kt;
-            double val = (1.0 + (jz != 0)) * my_norm(jxy, jz) * _spectroWindow2[jz];
+            double val = (1.0 + (jz != 0)) * my_norm(jxy, jz) * _spectroWindow2[jz]
+                         * exp(-kt2 * rl2);
             bins::pellBinningFunction(val, kt, mu, lout);
         }
     }
 
     cblas_dscal(bins::NUMBER_OF_P_BANDS, mesh.invtotalvol, lout, 1);
+}
 
-    if (!interps1d_deriv_bd.empty())
+void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
+    /* P_ell(k) += sum_n L_{2ell, 2n} Re[A_0(k) A_2n*(k)], where
+       A_2n(k) = sum_{|p| = 2n} (2n)! / (p1! p2! p3!) khat^p FFT[xhat^p f](k).
+       Explicitly:
+        const int n = 2 * n1;
+        Calculate the A_n(k) term
+        Add to P_l(k) = C_{l, n} A_n(k) for each l
+        e.g. P_0(k) = |A_0(k)|, P_2(k) -= 0.5 |A_0(k)|, P_4(k) += 0.375 |A_0(k)|
+        P_2(k) += 1.5 |A_0(k)A_2*(k)|, P_4(k) -= 3.75 |A_0(k)A_2*(k)|
+             P_ell(k) += C_{ell, n} |A_0(k) A_n*(k)| for each ell >= n
+
+        The A_n(k) = sum_{n123 = 0}^{n} (n! / (n1! n2! n3!))
+                      * kx^(n1) ky^(n2) kz^(n3)
+                      * FFT(x^{n1} y^{n2} z^{n3} Field())
+     */
+    static size_t
+    mesh_kz_max = std::min(
+        size_t(ceil(KMAX_EDGE / mesh.k_fund[2])), mesh.ngrid_kz),
+    mesh_kz_min = ceil(specifics::MIN_KZ / mesh.k_fund[2]);
+    const int nk = bins::NUMBER_OF_K_BANDS;
+
+    static auto _spectroWindow2 = [this]() {
+        auto ptr = std::make_unique<double[]>(mesh.ngrid_kz);
+        for (size_t i = 0; i < mesh.ngrid_kz; ++i)
+            ptr[i] = p3d_model->getSpectroWindow2(i * mesh.k_fund[2]);
+        return ptr;
+    }();
+
+    if (!mesh_ya) {
+        LOG::LOGGER.STD("Constructing another mesh for Yamamoto moments.\n");
+        mesh_ya.copy(mesh);
+        mesh_ya.construct(INPLACE_FFT);
+    }
+
+    /* A_0(k) */
+    reverseInterpolate(mesh);
+    mesh.rawFftX2K();
+
+    const double rl2 = bins::USE_PP_DERIVATIVES
+        ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
+
+    /* Copy the unweighted A_0 into mesh_ya: it is the n = 0 moment.
+       Then fold the term-independent factors into A_0 in place (Hermitian
+       double count, spectrograph window, long-range split, assignment
+       window). mesh.field_k holds w A_0 after this, not A_0. */
+    #pragma omp parallel for schedule(dynamic, 4)
+    for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
+        // Must cover the same ranges as kbin loop reads below.
+        const double kperp = mesh.getKperpFromIperp(jxy),
+                     kperp2 = kperp * kperp;
+        if (kperp >= KMAX_EDGE)
+            continue;
+        const size_t jj = mesh.ngrid_kz * jxy;
+        std::copy_n(mesh.field_k.get() + jj, mesh_kz_max,
+                    mesh_ya.field_k.get() + jj);
+
+        for (size_t jz = 0; jz < mesh_kz_max; ++jz) {
+            const double kz = jz * mesh.k_fund[2];
+            double w = (1.0 + (jz != 0)) * _spectroWindow2[jz];
+            if (rl2 != 0)
+                w *= exp(-(kz * kz + kperp2) * rl2);
+            if (predeconvolve_cic_window)
+                w *= mesh.iasgn_window_xy2[jxy] * mesh.iasgn_window_z2[jz];
+            mesh.field_k[jj + jz] *= w;
+        }
+    }
+
+    std::vector<double> lout_k(nk);
+    for (int n1 = 0; n1 < bins::NUMBER_OF_MULTIPOLES; ++n1) {
+        const yama::Terms &terms = yamamoto->getTerms(n1);
+        const int nterms = terms.powers.size();
+        std::fill(lout_k.begin(), lout_k.end(), 0);
+        double *lk_ptr = lout_k.data();
+
+        for (int t = 0; t < nterms; ++t) {
+            const auto &p = terms.powers[t];
+            const double coeff = terms.multinomialCoeffs[t];
+
+            // FFT[xhat^p f]
+            if (n1 > 0) {
+                reverseInterpolateLosYamamoto(mesh_ya, p);
+                mesh_ya.rawFftX2K();
+            }
+
+            #pragma omp parallel for reduction(+:lk_ptr[:nk]) schedule(dynamic, 4)
+            for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
+                double kx, ky;
+                const double kperp = mesh.getKperpFromIperp(jxy, kx, ky);
+
+                if ((fabs(kx) < specifics::MIN_KPERP) || (fabs(ky) < specifics::MIN_KPERP))
+                    continue;
+                if (kperp >= KMAX_EDGE)
+                    continue;
+
+                const double kperp2 = kperp * kperp;
+                const size_t jj = mesh.ngrid_kz * jxy;
+
+                for (size_t jz = mesh_kz_min; jz < mesh_kz_max; ++jz) {
+                    if ((jz == 0) && (jxy == 0))
+                        continue;
+
+                    const double kz = jz * mesh.k_fund[2],
+                                 kt = sqrt(kz * kz + kperp2);
+                    if (kt < bins::KBAND_EDGES[0])  continue;
+                    if (kt >= KMAX_EDGE)  break;
+
+                    const double ikt = 1.0 / kt,
+                                 khat[3] = {kx * ikt, ky * ikt, kz * ikt};
+                    const auto &a = mesh.field_k[jj + jz],
+                               &f = mesh_ya.field_k[jj + jz];
+
+                    // Re[w A_0(k) FFT[xhat^p f]*(k)]
+                    const double val = coeff * yama::getHatWeight(khat, p)
+                        * (a.real() * f.real() + a.imag() * f.imag());
+                    bins::kBinningFunction(val, kt, lk_ptr);
+                }
+            }
+        }
+
+        // L_{2ell, 2n} = 0 for ell < n
+        for (int ell = n1; ell < bins::NUMBER_OF_MULTIPOLES; ++ell)
+            cblas_daxpy(nk, terms.legendreCoeffs[ell], lk_ptr, 1,
+                        lout + ell * nk, 1);
+    }
+
+    cblas_dscal(bins::NUMBER_OF_P_BANDS, mesh.invtotalvol, lout, 1);
+}
+
+
+void Qu3DEstimator::multiplyDerivVectors(
+        double *o1, double *o2, double *lout, const RealField3D *other
+) {
+    /* Adds current results into o1 (+=). If o2 is nullptr, the operations is
+       directly performed on o1. Otherwise, current results first saved into
+       a local array, then o1 += lout, and o2 += lout * lout.
+
+       If you pass lout != nullptr, current results are saved into this array.
+       !!!Changes qso->in in-place!
+    */
+    static auto _lout = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
+    if (lout == nullptr)
+        lout = (o2 == nullptr) ? o1 : _lout.get();
+
+    std::fill_n(lout, bins::NUMBER_OF_P_BANDS, 0);
+
+    double dt = mytime::timer.getTime();
+
+    // Evolve with Z
+    #pragma omp parallel for schedule(dynamic, 4)
+    for (auto &qso : quasars) {
+        #pragma omp simd
+        for (int i = 0; i < qso->N; ++i)
+            qso->in[i] *= qso->growth[i];
+    }
+
+    /* Mesh part first: it rescales lout and subtracts the within-sightline
+       pairs. With pair-pair derivatives, it is the long-range part only. */
+    if (use_yamamoto) {
+        if (other != nullptr)
+            throw std::runtime_error(
+                "Yamamoto derivatives are not implemented for bilinear "
+                "(other != nullptr) products.");
+        multiplyDerivVectorsMeshYamamoto(lout);
+    }
+    else {
+        multiplyDerivVectorsMesh(lout, other);
+    }
+
+    // Subtract the same-sightline contributions: Cross-forest estimator if
+    // MaxConjGradSteps is 0 (BlockDiagonal Solution)
+    if (!deriv_bd_table.empty())
         subtractDerivBD(lout);
+
+    /* Short-range part between different sightlines. */
+    if (bins::USE_PP_DERIVATIVES) {
+        const int nmax = bins::NUMBER_OF_P_BANDS;
+        #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 1)
+        for (auto &qso : quasars)
+            qso->multPpDerivative(p3d_model.get(), lout);
+    }
 
     if (o2 != nullptr) {
         for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i) {
@@ -1576,15 +1894,8 @@ void Qu3DEstimator::subtractDerivBD(double *mesh_estimate) {
 
     const int nmax = bins::NUMBER_OF_P_BANDS;
     #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 4)
-    for (auto &qso : quasars) {
-        for (int i = 0; i < qso->N; ++i)
-            qso->in_isig[i] = qso->in[i] * qso->growth[i];
-
-        for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i) {
-            auto interp = interps1d_deriv_bd[i].get();
-            lout[i] += qso->multDerivativeBD(interp);
-        }
-    }
+    for (auto &qso : quasars)
+        qso->multDerivativeBD(deriv_bd_table, lout);
 
     for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i)
         mesh_estimate[i] -= lout[i];

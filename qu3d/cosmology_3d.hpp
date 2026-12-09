@@ -2,6 +2,8 @@
 #define COSMOLOGY_3D_H
 
 #include <cmath>
+#include <functional>
+#include <vector>
 #include <memory>
 #include <string>
 
@@ -11,6 +13,7 @@
 #include "mathtools/mathutils.hpp"
 #include "io/config_file.hpp"
 #include "qu3d/qu3d_file.hpp"
+#include "qu3d/radial_deriv_table.hpp"
 
 
 #ifndef INTERP_COSMO_2D
@@ -95,7 +98,7 @@ namespace fidcosmo {
     });
 
     const config_map other_settings_default_parameters ({
-        {"TurnoffSpectrographResolution", "0"},
+        {"TurnoffSpectrographResolution", "1"},
         {"TurnoffRedshiftEvolution", "0"}
     });
 
@@ -116,23 +119,14 @@ namespace fidcosmo {
             interp1d_pT, interp1d_cfS, interp1d_cfT;
         MultipoleInterpolation xi_ell_T, p3d_ell_T;
 
+        RadialDerivTable deriv_table_;
+
         std::unique_ptr<fidcosmo::FlatLCDM> cosmo;
 
         void _cacheInterp2D();
         void _construcP1D();
         void _getCorrFunc2dS();
         void _calcMultipoles();
-        double apodize(double r) const {
-            // const static double _rmax_half = rmax / 2.0;
-            const static double _r1 = 0.75 * rmax, _dr = rmax - _r1;
-            // if (r > rmax)   return 0.0;
-
-            if (r < _r1) return 1.0;
-            // double y = cos((r / _rmax_half - 1.0) * MY_PI / 2.0);
-            double y = cos((r - _r1) / _dr * MY_PI / 2.0);
-            y *= y;
-            return y;
-        }
 
         double tophat2(double r2) const {
             const static double _rmax_half = rmax / 2.0;
@@ -179,6 +173,17 @@ namespace fidcosmo {
         double evalP3dL(double k, int l) const {
             return p3d_ell_T.evaluateEll(l, log(k + 1e-300));
         };
+        double apodize(double r) const {
+            // const static double _rmax_half = rmax / 2.0;
+            const static double _r1 = 0.75 * rmax, _dr = rmax - _r1;
+            // if (r > rmax)   return 0.0;
+
+            if (r < _r1) return 1.0;
+            // double y = cos((r / _rmax_half - 1.0) * MY_PI / 2.0);
+            double y = cos((r - _r1) / _dr * MY_PI / 2.0);
+            y *= y;
+            return y;
+        }
 
         double evalCorrFunc1dT(float rz) const {
             /* Evaluate total (L + S) 1D CF using interpolation.
@@ -236,6 +241,28 @@ namespace fidcosmo {
         #endif
 
         double getVarLss() const { return _varlss; }
+        
+        double getRmax() const { return rmax; }
+        /* R_L of the long/short split: P_L = P exp(-k^2 R_L^2),
+           P_S = P (1 - exp(-k^2 R_L^2)). */
+        double getLongScale() const { return rscale_long; }
+
+        /* Pair-pair derivative table (see RadialDerivTable). With
+           P_2ell(k) = sum_ik theta W_ik(k), it stores for every (ell, node, ik)
+           (-1)^ell * int k^2 W_ik(k) j_2ell(k r) dk  at r = node * dr.
+           A pair at separation r contributes
+           coef * apodize(r) * P_2ell(mu) * (table interpolated to r) to bin
+           (ell, ik).
+
+           W(ik, k): band kernel including any 1/k^N factor.
+           knots[ik]: sorted points; W_ik is smooth between consecutive knots
+           and zero outside [knots[ik].front(), knots[ik].back()]. */
+        using BandKernel = std::function<double(int, double)>;
+        void setupDerivTable(
+            int Nell, const BandKernel &W,
+            const std::vector<std::vector<double>> &knots);
+        const RadialDerivTable& getDerivTable() const { return deriv_table_; }
+
         void write(ioh::Qu3dFile *out);
     };
 }

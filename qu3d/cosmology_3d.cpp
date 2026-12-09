@@ -1,5 +1,8 @@
-#include <functional>
+#include <algorithm>
+#include <stdexcept>
 
+#include <gsl/gsl_errno.h>
+#include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_integration.h>
 
 #include "qu3d/cosmology_3d.hpp"
@@ -670,6 +673,20 @@ double ArinyoP3DModel::evalExplicit(double k, double kz) const {
 }
 
 
+void ArinyoP3DModel::setupDerivTable(
+        int Nell, const BandKernel &W,
+        const std::vector<std::vector<double>> &knots
+) {
+    /* apodize(r) is applied per pair by the caller. */
+    if (static_cast<int>(knots.size()) != bins::NUMBER_OF_K_BANDS)
+        throw std::invalid_argument(
+            "ArinyoP3DModel::setupDerivTable: need knots for every k band.");
+
+    deriv_table_.build(
+        Nell, [&W](int, int ik, double k) { return W(ik, k); }, knots, rmax);
+}
+
+
 void ArinyoP3DModel::write(ioh::Qu3dFile *out) {
     constexpr int nlnk = 502, nlnk2 = nlnk * nlnk;
     const double dlnk = (LNKMAX - LNKMIN) / (nlnk - 2);
@@ -761,6 +778,24 @@ void ArinyoP3DModel::write(ioh::Qu3dFile *out) {
         out->write(cfsarr + l * nr, nr,
                    std::string("Xiell_L") + std::to_string(2 * l));
     out->flush();
+
+    /*
+    constexpr int N = 100;
+    auto jlk = std::make_unique<double[]>(N * bins::NUMBER_OF_P_BANDS + N);
+    double dr = radius / N;
+    for (int j = 0; j < N; ++j)
+        jlk[j] = dr * j;
+    for (int imu = 0; imu < bins::NUMBER_OF_MULTIPOLES; ++imu) {
+        for (int ik = 0; ik < bins::NUMBER_OF_K_BANDS; ++ik) {
+            size_t i = ik + bins::NUMBER_OF_K_BANDS * imu;
+            for (int j = 0; j < N; ++j)
+                jlk[j + (i + 1) * N] = bins::pp_derivative_cache->evaluate(
+                    imu, jlk[j], bins::KBAND_EDGES[ik], bins::KBAND_EDGES[ik + 1]);
+        }
+    }
+    result_file->write(jlk.get(), N * bins::NUMBER_OF_P_BANDS, "PpDerivCache", N);
+     result_file->flush();
+    */
 }
 
 #if 0

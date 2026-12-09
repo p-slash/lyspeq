@@ -6,7 +6,21 @@ include(CheckFunctionExists)
 include(CMakePushCheckState)
 
 add_library(MY_BLAS_INTERFACE INTERFACE)
-if (USE_OPENBLAS_BREW)
+
+# On Cray PE, the CC/cc wrappers link the correct cray-libsci variant
+# (serial/_mp/_mpi/_mpi_mp) automatically. Running FindBLAS/FindLAPACK there
+# adds a second, mismatched libsci and triggers
+# "[CRAYBLAS_WARNING] Application linked against multiple cray-libsci libraries".
+if (DEFINED ENV{CRAYPE_VERSION} AND DEFINED ENV{CRAY_LIBSCI_VERSION})
+    set(_cray_libsci_default ON)
+else()
+    set(_cray_libsci_default OFF)
+endif()
+option(USE_CRAY_LIBSCI "Rely on Cray compiler wrappers for libsci" ${_cray_libsci_default})
+
+if (USE_CRAY_LIBSCI)
+    message(STATUS "Using cray-libsci via compiler wrappers (no explicit BLAS/LAPACK link)")
+elseif (USE_OPENBLAS_BREW)
     # set(ENV{CMAKE_PREFIX_PATH} "/opt/homebrew/opt/openblas")
     # set(BLA_VENDOR OpenBLAS)
     set(ENV{PKG_CONFIG_PATH} "/opt/homebrew/opt/openblas/lib/pkgconfig")

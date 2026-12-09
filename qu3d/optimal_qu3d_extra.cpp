@@ -163,73 +163,88 @@ endconjugateGradientSampler:
 }
 
 
-struct bd_mu_integrand_params {
-    double k;
-    std::function<double(double)> legendre_w;
-};
+namespace {
+    struct BdWindowParams { double k; int L; };
 
-double bd_mu_integrand(double mu, void *params) {
-    bd_mu_integrand_params *p = static_cast<bd_mu_integrand_params*>(params);
-    double window = p3d_model->getSpectroWindow2(p->k * mu);
-    return window * p->legendre_w(mu);
+    // P_L(x)^2 S^2(k x)
+    double _bd_window_integrand(double x, void *vp) {
+        const BdWindowParams *p = static_cast<const BdWindowParams*>(vp);
+        const double pl = legendre(p->L, x);
+        return pl * pl * p3d_model->getSpectroWindow2(p->k * x);
+    }
 }
 
-void Qu3DEstimator::constructInterpsDerivBD() {
-    const int nkpoints = 101, Nrp = 500;
-    const double rmax = 500.0, dr = rmax / Nrp;
-    LOG::LOGGER.STD("Constructing interps for derivative of BD. ");
+
+void Qu3DEstimator::constructDerivTableBD() {
+    /* Within-sightline band derivative of the correlation function at
+       separation r along the line of sight (mu = 1), for L = 2 ell:
+       xi'_{ell,ik}(r) = i^L / (2 pi^2) int k^2 dk j_L(k r) G_ik(k) M_{L,L}(k),
+       G_ik(k) = W_ik(k) e^{-k^2 R_L^2},
+       M_{L,L}(k) = (2L + 1) int_0^1 dx P_L(x)^2 S^2(k x).
+       Only the diagonal L' = L term of the window's Legendre mixing is kept.
+       The 1 / (2 pi^2) factor is applied in CosmicQuasar::multDerivativeBD. */
+    constexpr int NK_WINDOW = 2001, GL_POINTS = 64;
+    LOG::LOGGER.STD("Constructing table for derivative of BD.\n");
     double t1 = mytime::timer.getTime();
 
-    interps1d_deriv_bd.reserve(bins::NUMBER_OF_P_BANDS);
-    auto out = std::make_unique<double[]>(Nrp);
+    const std::vector<std::vector<double>> knots = bins::getBinKnots();
+    const double kmax = bins::KBAND_EDGES.back();
+    const int Nell = bins::NUMBER_OF_MULTIPOLES;
 
-    for (int jj = 0; jj < bins::NUMBER_OF_P_BANDS; ++jj) {
-        int ell = jj / bins::NUMBER_OF_K_BANDS, ik = jj % bins::NUMBER_OF_K_BANDS;
-        double kmin, kmax, dk_integrand;
-        bins::getKBinMinMax(ik, kmin, kmax);
-        dk_integrand = (kmax - kmin) / (nkpoints - 1);
+    /* M_{L,L}(k) on a uniform k grid; smooth and non-oscillatory in x. */
+    const double dk_window = kmax / (NK_WINDOW - 1);
+    std::vector<std::unique_ptr<DiscreteCubicInterpolation1D>> window(Nell);
 
-        std::function<double(double)> legendre_w;
-        switch (ell) {
-            case 0: legendre_w = legendre0; break;
-            case 1: legendre_w = legendre2; break;
-            case 2: legendre_w = legendre4; break;
-            case 3: legendre_w = legendre6; break;
-            default: legendre_w = std::bind(legendre, 2 * ell, std::placeholders::_1);
+    auto values = std::make_unique<double[]>(NK_WINDOW);
+    gsl_integration_glfixed_table *gl_table =
+        gsl_integration_glfixed_table_alloc(GL_POINTS);
+
+    for (int ell = 0; ell < Nell; ++ell) {
+        const int L = 2 * ell;
+        #pragma omp parallel for
+        for (int q = 0; q < NK_WINDOW; ++q) {
+            BdWindowParams params{q * dk_window, L};
+            gsl_function F;
+            F.function = &_bd_window_integrand;
+            F.params = &params;
+            values[q] = (2 * L + 1) * gsl_integration_glfixed(&F, 0, 1, gl_table);
         }
-
-        #pragma omp parallel for schedule(dynamic, 4)
-        for (int ir = 0; ir < Nrp; ++ir) {
-            double r = ir * dr;
-            auto kintegrand = std::make_unique<double[]>(nkpoints);
-            struct bd_mu_integrand_params inparams = {kmin, legendre_w};
-            FourierIntegrator integrator(
-                GSL_INTEG_COSINE, bd_mu_integrand, &inparams,
-                /*table_size=*/50);
-
-            for (int q = 0; q < nkpoints; ++q) {
-                double kt = kmin + q * dk_integrand, y = kt * r;
-                if (kt == 0) {
-                    kintegrand[q] = 0;
-                    continue;
-                }
-                inparams.k = kt;
-                kintegrand[q] = integrator.evaluate(
-                    0, 1, y,/*epsabs=*/1e-8,/*epsrel=*/1e-5);
-                kintegrand[q] *= kt * kt;  /* / (2 * MY_PI * MY_PI); */
-                kintegrand[q] *= bins::getBinWeight(ik, kt);
-            }
-            out[ir] = trapz(kintegrand.get(), nkpoints, dk_integrand);
-            out[ir] /= 2 * MY_PI * MY_PI;
-        }
-
-        interps1d_deriv_bd.push_back(
-            std::make_unique<DiscreteCubicInterpolation1D>(0, dr, Nrp, out.get())
-        );
+        window[ell] = std::make_unique<DiscreteCubicInterpolation1D>(
+            0, dk_window, NK_WINDOW, values.get());
     }
+
+    gsl_integration_glfixed_table_free(gl_table);
+
+    /* Every pair on a sightline must fall inside the table. */
+    double rmax_bd = 0;
+    #pragma omp parallel for reduction(max:rmax_bd)
+    for (const auto &qso : quasars) {
+        double DChi = qso->chi[qso->N - 1] - qso->chi[0];
+        rmax_bd = std::max(rmax_bd, DChi);
+    }
+
+    /* Must match the mesh derivative it is subtracted from: with pair-pair
+       derivatives the mesh carries only the long-range part. */
+    const double rl2 = bins::USE_PP_DERIVATIVES
+        ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
+
+    auto kernel = [&window, rl2](int ell, int ik, double k) {
+        double w = bins::getBinWeight(ik, k) * window[ell]->evaluate(k);
+        if (rl2 != 0)
+            w *= exp(-k * k * rl2);
+        return w;
+    };
+
+    deriv_bd_table.build(Nell, kernel, knots, rmax_bd);
+
     double t2 = mytime::timer.getTime();
-    LOG::LOGGER.STD("Finished constructing interps for derivative of BD in %.2f mins.\n", t2 - t1);
+    LOG::LOGGER.STD(
+        "Finished constructing table for derivative of BD in %.2f mins "
+        "(rmax = %.1f Mpc, %d nodes, dr = %.3g Mpc).\n",
+        t2 - t1, rmax_bd, deriv_bd_table.nodes(), deriv_bd_table.dr());
 }
+
+
 /* void Qu3DEstimator::cgsGetY() {
     if (CONT_MARG_ENABLED) {
         #pragma omp parallel for schedule(dynamic, 8)
