@@ -636,10 +636,8 @@ void Qu3DEstimator::_findNeighbors() {
     double chi_min = std::numeric_limits<double>::max();
     #pragma omp parallel for reduction(min:chi_min)
     for (int i = 0; i < nq; ++i) {
-        CosmicQuasar *qso = quasars[i].get();
-        if (qso->N > 0)
-            chi_min = std::min(chi_min, double(
-                *std::min_element(qso->chi.get(), qso->chi.get() + qso->N)));
+        const CosmicQuasar *qso = quasars[i].get();
+        chi_min = std::min(chi_min, qso->chi[0]);
         #ifdef USE_SPHERICAL_DIST
         pts[i] = {qso->vec.r[0], qso->vec.r[1], qso->vec.r[2]};
         #else
