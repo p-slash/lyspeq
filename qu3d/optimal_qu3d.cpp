@@ -10,7 +10,7 @@
 #include "core/mpi_manager.hpp"
 #include "core/progress.hpp"
 #include "mathtools/stats.hpp"
-#include "mathtools/fourier_integrator.hpp"
+#include <gsl/gsl_integration.h>
 #include "io/logger.hpp"
 
 namespace specifics {
@@ -60,10 +60,10 @@ namespace bins {
     double DK_BIN = 0;
     bool BINNING_IS_TOPHAT = true, USE_PAIR_PAIR_DERIVATIVES = false;
     std::function<void(double, double, double, double*)> pellBinningFunction;
-    /* Same as pellBinningFunction, but takes the per-multipole values
-       val_ell[ell] (i.e. val * L_2ell already applied). Used by the Yamamoto
-       estimator, where the Legendre weight depends on the line of sight. */
-    std::function<void(const double*, double, double*)> pellBinningEllFunction;
+    /* Bins val into a single k spectrum output[ik] (no mu dependence).
+       Used by the Yamamoto estimator, which applies the Legendre
+       coefficients after binning. */
+    std::function<void(double, double, double*)> kBinningFunction;
     std::function<double(int, double)> getBinWeight;
     inline double knpower(double k) {
         return N_KNPELL == 0 ? 1.0 : fast_pow(k, N_KNPELL);
@@ -100,28 +100,22 @@ namespace bins {
         }
     }
 
-    void _tophat_binning_ell(const double *val_ell, double kt, double *output) {
+    void _tophat_binning_k(double val, double kt, double *output) {
         int ik = (kt - KBAND_EDGES[0]) / DK_BIN;
-        double ikn = 1.0 / knpower(kt);
-        for (int ell = 0; ell < NUMBER_OF_MULTIPOLES; ++ell)
-            output[ik + ell * NUMBER_OF_K_BANDS] += val_ell[ell] * ikn;
+        output[ik] += val / knpower(kt);
     }
 
-    void _triangular_binning_ell(const double *val_ell, double kt, double *output) {
+    void _triangular_binning_k(double val, double kt, double *output) {
         int ik = (kt - KBAND_EDGES[0]) / DK_BIN, ik2;
         if (kt > KBAND_CENTERS[ik])
             ik2 = std::min(NUMBER_OF_K_BANDS - 1, ik + 1);
         else
             ik2 = std::max(0, ik - 1);
 
-        double bin2_weight = fabs(kt - KBAND_CENTERS[ik]) / DK_BIN,
-               bin1_weight = 1.0 - bin2_weight,
-               ikn = 1.0 / knpower(kt);
-        for (int ell = 0; ell < NUMBER_OF_MULTIPOLES; ++ell) {
-            double v = val_ell[ell] * ikn;
-            output[ik  + ell * NUMBER_OF_K_BANDS] += v * bin1_weight;
-            output[ik2 + ell * NUMBER_OF_K_BANDS] += v * bin2_weight;
-        }
+        double bin2_weight = fabs(kt - KBAND_CENTERS[ik]) / DK_BIN;
+        val /= knpower(kt);
+        output[ik]  += val * (1.0 - bin2_weight);
+        output[ik2] += val * bin2_weight;
     }
 
     double _tophat_binweight(int ik, double kt) {
@@ -157,12 +151,12 @@ namespace bins {
                         BINNING_IS_TOPHAT ? "tophat" : "triangular", N_KNPELL);
         if (BINNING_IS_TOPHAT) {
             pellBinningFunction = _tophat_binning;
-            pellBinningEllFunction = _tophat_binning_ell;
+            kBinningFunction = _tophat_binning_k;
             getBinWeight = _tophat_binweight;
         }
         else {
             pellBinningFunction = _triangular_binning;
-            pellBinningEllFunction = _triangular_binning_ell;
+            kBinningFunction = _triangular_binning_k;
             getBinWeight = _triangular_binweight;
         }
         if (USE_PAIR_PAIR_DERIVATIVES) {
@@ -990,9 +984,8 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     }
     #endif
     if (use_yamamoto) {
-        yamamoto = std::make_unique<YamamotoBianchi>(bins::NUMBER_OF_MULTIPOLES);
-        LOG::LOGGER.STD("Using Yamamoto (local line-of-sight) derivatives on the "
-                        "mesh with %d Cartesian moments.\n", yamamoto->size());
+        yamamoto = std::make_unique<yama::YamamotoBianchiTerms>(bins::NUMBER_OF_MULTIPOLES);
+        LOG::LOGGER.STD("Using Yamamoto derivatives on the mesh.\n");
     }
 
     _openResultsFile();
@@ -1074,7 +1067,9 @@ void Qu3DEstimator::reverseInterpolateIsig(RealField3D &m) {
 }
 
 
-void Qu3DEstimator::reverseInterpolateLosYamamoto(RealField3D &m, int a) {
+void Qu3DEstimator::reverseInterpolateLosYamamoto(
+        RealField3D &m, const std::array<int, 3> &powers
+) {
     /* Every pixel of a quasar shares its line of sight, which is the
        quasar's unit vector (observer at the origin before the mesh shift). */
     double dt = mytime::timer.getTime();
@@ -1082,7 +1077,7 @@ void Qu3DEstimator::reverseInterpolateLosYamamoto(RealField3D &m, int a) {
 
     #pragma omp parallel for num_threads(RINTERP_NTHREADS)
     for (const auto &qso : quasars) {
-        const double w = yamamoto->losWeight(a, qso->vec.r);
+        const double w = yama::getHatWeight(qso->vec.r, powers);
         for (int i = 0; i < qso->N; ++i)
             m.reverseInterpolate(qso->r.get() + 3 * i, w * qso->in[i]);
     }
@@ -1683,24 +1678,29 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
     }
 
     cblas_dscal(bins::NUMBER_OF_P_BANDS, mesh.invtotalvol, lout, 1);
-
-    if (!interps1d_deriv_bd.empty())
-        subtractDerivBD(lout);
 }
 
 void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
-    /* d_{ell,a} = sum_k W_a(k) Re[y(k)* F_2ell(k)] / V, where
-       F_2ell(k) = sum_alpha g_{ell,alpha}(k^) FFT[x^alpha y] is the Yamamoto
-       transform with each pixel's line of sight (see YamamotoBianchi).
-       Assumes lout is filled with zeros. */
+    /* P_ell(k) += sum_n L_{2ell, 2n} Re[A_0(k) A_2n*(k)], where
+       A_2n(k) = sum_{|p| = 2n} (2n)! / (p1! p2! p3!) khat^p FFT[xhat^p f](k).
+       Explicitly:
+        const int n = 2 * n1;
+        Calculate the A_n(k) term
+        Add to P_l(k) = C_{l, n} A_n(k) for each l
+        e.g. P_0(k) = |A_0(k)|, P_2(k) -= 0.5 |A_0(k)|, P_4(k) += 0.375 |A_0(k)|
+        P_2(k) += 1.5 |A_0(k)A_2*(k)|, P_4(k) -= 3.75 |A_0(k)A_2*(k)|
+             P_ell(k) += C_{ell, n} |A_0(k) A_n*(k)| for each ell >= n
+
+        The A_n(k) = sum_{n123 = 0}^{n} (n! / (n1! n2! n3!))
+                      * kx^(n1) ky^(n2) kz^(n3)
+                      * FFT(x^{n1} y^{n2} z^{n3} Field())
+     */
     static size_t
     mesh_kz_max = std::min(
         size_t(ceil(KMAX_EDGE / mesh.k_fund[2])), mesh.ngrid_kz),
     mesh_kz_min = ceil(specifics::MIN_KZ / mesh.k_fund[2]);
+    const int nk = bins::NUMBER_OF_K_BANDS;
 
-    /* The spectrograph window is kept along the mesh z axis (the centroid
-       line of sight). The long-range factor suppresses the scales where
-       the difference matters. */
     static auto _spectroWindow2 = [this]() {
         auto ptr = std::make_unique<double[]>(mesh.ngrid_kz);
         for (size_t i = 0; i < mesh.ngrid_kz; ++i)
@@ -1714,72 +1714,98 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
         mesh_ya.construct(INPLACE_FFT);
     }
 
-    /* y(k) */
+    /* A_0(k) */
     reverseInterpolate(mesh);
     mesh.rawFftX2K();
 
     const double rl2 = bins::USE_PAIR_PAIR_DERIVATIVES
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
-    const int nmax = bins::NUMBER_OF_P_BANDS, nell = bins::NUMBER_OF_MULTIPOLES,
-              D = yamamoto->degree();
 
-    for (int a = 0; a < yamamoto->size(); ++a) {
-        /* FFT[x^alpha y] */
-        reverseInterpolateLosYamamoto(mesh_ya, a);
-        mesh_ya.rawFftX2K();
+    /* Copy the unweighted A_0 into mesh_ya: it is the n = 0 moment.
+       Then fold the term-independent factors into A_0 in place (Hermitian
+       double count, spectrograph window, long-range split, assignment
+       window). mesh.field_k holds w A_0 after this, not A_0. */
+    #pragma omp parallel for schedule(dynamic, 4)
+    for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
+        // Must cover the same ranges as kbin loop reads below.
+        const double kperp = mesh.getKperpFromIperp(jxy),
+                     kperp2 = kperp * kperp;
+        if (kperp >= KMAX_EDGE)
+            continue;
+        const size_t jj = mesh.ngrid_kz * jxy;
+        std::copy_n(mesh.field_k.get() + jj, mesh_kz_max,
+                    mesh_ya.field_k.get() + jj);
 
-        #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 4)
-        for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
-            double kx, ky;
-            double kperp = mesh.getKperpFromIperp(jxy, kx, ky);
-
-            if ((fabs(kx) < specifics::MIN_KPERP) || (fabs(ky) < specifics::MIN_KPERP))
-                continue;
-            if (kperp >= KMAX_EDGE)
-                continue;
-
-            const double kperp2 = kperp * kperp;
-            const size_t jj = mesh.ngrid_kz * jxy;
-            double kpow[3][13], g[YamamotoBianchi::MAX_DEGREE / 2 + 1],
-                   val_ell[YamamotoBianchi::MAX_DEGREE / 2 + 1];
-
-            for (size_t jz = mesh_kz_min; jz < mesh_kz_max; ++jz) {
-                if ((jz == 0) && (jxy == 0))
-                    continue;
-
-                double kz = jz * mesh.k_fund[2], k2 = kz * kz + kperp2,
-                       kt = sqrt(k2);
-                if (kt < bins::KBAND_EDGES[0])  continue;
-                if (kt >= KMAX_EDGE)  break;
-
-                // Re[y(k)* G_alpha(k)]; even moments make it symmetric in k.
-                double cross = mesh.field_k[jj + jz].real() * mesh_ya.field_k[jj + jz].real()
-                               + mesh.field_k[jj + jz].imag() * mesh_ya.field_k[jj + jz].imag();
-                if (predeconvolve_cic_window)
-                    cross *= mesh.iasgn_window_xy2[jxy] * mesh.iasgn_window_z2[jz];
-
-                double val = (1.0 + (jz != 0)) * cross * _spectroWindow2[jz]
-                             * exp(-k2 * rl2);
-
-                const double khat[3] = {kx / kt, ky / kt, kz / kt};
-                for (int c = 0; c < 3; ++c) {
-                    kpow[c][0] = 1;
-                    for (int p = 1; p <= D; ++p)
-                        kpow[c][p] = kpow[c][p - 1] * khat[c];
-                }
-
-                yamamoto->kWeights(a, kpow, g);
-                for (int ell = 0; ell < nell; ++ell)
-                    val_ell[ell] = val * g[ell];
-                bins::pellBinningEllFunction(val_ell, kt, lout);
-            }
+        for (size_t jz = 0; jz < mesh_kz_max; ++jz) {
+            const double kz = jz * mesh.k_fund[2];
+            double w = (1.0 + (jz != 0)) * _spectroWindow2[jz];
+            if (rl2 != 0)
+                w *= exp(-(kz * kz + kperp2) * rl2);
+            if (predeconvolve_cic_window)
+                w *= mesh.iasgn_window_xy2[jxy] * mesh.iasgn_window_z2[jz];
+            mesh.field_k[jj + jz] *= w;
         }
     }
 
-    cblas_dscal(bins::NUMBER_OF_P_BANDS, mesh.invtotalvol, lout, 1);
+    std::vector<double> lout_k(nk);
+    for (int n1 = 0; n1 < bins::NUMBER_OF_MULTIPOLES; ++n1) {
+        const yama::Terms &terms = yamamoto->getTerms(n1);
+        const int nterms = terms.powers.size();
+        std::fill(lout_k.begin(), lout_k.end(), 0);
+        double *lk_ptr = lout_k.data();
 
-    if (!interps1d_deriv_bd.empty())
-        subtractDerivBD(lout);
+        for (int t = 0; t < nterms; ++t) {
+            const auto &p = terms.powers[t];
+            const double coeff = terms.multinomialCoeffs[t];
+
+            // FFT[xhat^p f]
+            if (n1 > 0) {
+                reverseInterpolateLosYamamoto(mesh_ya, p);
+                mesh_ya.rawFftX2K();
+            }
+
+            #pragma omp parallel for reduction(+:lk_ptr[:nk]) schedule(dynamic, 4)
+            for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
+                double kx, ky;
+                const double kperp = mesh.getKperpFromIperp(jxy, kx, ky);
+
+                if ((fabs(kx) < specifics::MIN_KPERP) || (fabs(ky) < specifics::MIN_KPERP))
+                    continue;
+                if (kperp >= KMAX_EDGE)
+                    continue;
+
+                const double kperp2 = kperp * kperp;
+                const size_t jj = mesh.ngrid_kz * jxy;
+
+                for (size_t jz = mesh_kz_min; jz < mesh_kz_max; ++jz) {
+                    if ((jz == 0) && (jxy == 0))
+                        continue;
+
+                    const double kz = jz * mesh.k_fund[2],
+                                 kt = sqrt(kz * kz + kperp2);
+                    if (kt < bins::KBAND_EDGES[0])  continue;
+                    if (kt >= KMAX_EDGE)  break;
+
+                    const double ikt = 1.0 / kt,
+                                 khat[3] = {kx * ikt, ky * ikt, kz * ikt};
+                    const auto &a = mesh.field_k[jj + jz],
+                               &f = mesh_ya.field_k[jj + jz];
+
+                    // Re[w A_0(k) FFT[xhat^p f]*(k)]
+                    const double val = coeff * yama::getHatWeight(khat, p)
+                        * (a.real() * f.real() + a.imag() * f.imag());
+                    bins::kBinningFunction(val, kt, lk_ptr);
+                }
+            }
+        }
+
+        // L_{2ell, 2n} = 0 for ell < n
+        for (int ell = n1; ell < bins::NUMBER_OF_MULTIPOLES; ++ell)
+            cblas_daxpy(nk, terms.legendreCoeffs[ell], lk_ptr, 1,
+                        lout + ell * nk, 1);
+    }
+
+    cblas_dscal(bins::NUMBER_OF_P_BANDS, mesh.invtotalvol, lout, 1);
 }
 
 
@@ -1821,6 +1847,11 @@ void Qu3DEstimator::multiplyDerivVectors(
     else {
         multiplyDerivVectorsMesh(lout, other);
     }
+
+    // Subtract the same-sightline contributions: Cross-forest estimator if
+    // MaxConjGradSteps is 0 (BlockDiagonal Solution)
+    if (!interps1d_deriv_bd.empty())
+        subtractDerivBD(lout);
 
     /* Short-range part between different sightlines. */
     if (bins::USE_PAIR_PAIR_DERIVATIVES) {
