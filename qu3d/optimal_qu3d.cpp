@@ -563,6 +563,19 @@ void Qu3DEstimator::_setupMesh(double radius, double minboxlength) {
     LOG::LOGGER.STD("Mesh cell dimensions are as follows: "
                     "dx = (%.3f, %.3f, %.3f) Mpc/h.\n",
                     mesh.dx[0], mesh.dx[1], mesh.dx[2]);
+    bool kNyquist_ok = true;
+    for (int a = 0; a < 3; ++a) {
+        double kNyquist = 0.75 * MY_PI / mesh.dx[a];
+        if (kNyquist < KMAX_EDGE) {
+            LOG::LOGGER.STD(
+                "0.75 Nyquist frequency (%.3f) < KMAX_EDGE (%.3f) in %c-axis. "
+                "Increase NGRID_%c or decrease KMAX_EDGE.\n",
+                kNyquist, KMAX_EDGE, 'x' + a, 'X' + a);
+            kNyquist_ok = false;
+        }
+    }
+    if (!kNyquist_ok)
+        throw std::runtime_error("Nyquist frequency is below KMAX_EDGE.");
 
     // Shift coordinates of quasars
     LOG::LOGGER.STD("Shifting quasar locations to center the mesh.\n");
