@@ -1013,8 +1013,16 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
 
     std::string neighbors_file = config.get("NeighborsCache");
     if (pp_enabled) {
-        if (neighbors_file.empty())  _findNeighbors();
-        else  _readNeighbors(neighbors_file);
+        if (mympi::this_pe == 0) {
+            if (neighbors_file.empty())  _findNeighbors();
+            else  _readNeighbors(neighbors_file);
+        }
+        mympi::barrier();
+        if (mympi::this_pe != 0)  {
+            if (neighbors_file.empty())
+                neighbors_file = "!" + process::FNAME_BASE + "-quasar-neighbors.fits";
+            _readNeighbors(neighbors_file);
+        }
     }
 
     if (KEEP_MATRICES_IN_MEMORY)
