@@ -998,7 +998,8 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     #endif
     if (use_yamamoto) {
         yamamoto = std::make_unique<yama::YamamotoBianchiTerms>(bins::NUMBER_OF_MULTIPOLES);
-        LOG::LOGGER.STD("Using Yamamoto derivatives on the mesh.\n");
+        LOG::LOGGER.STD("Using Yamamoto derivatives on the mesh. "
+                        "Number of FFTs: %d\n", yamamoto->getNumFfts());
     }
 
     _openResultsFile();

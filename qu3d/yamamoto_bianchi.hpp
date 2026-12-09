@@ -45,6 +45,12 @@ namespace yama {
             }
         }
         const Terms& getTerms(int n) const { return terms_[n]; }
+        const int getNumFfts() const {
+            int nffts = 0;
+            for (const auto &t : terms_)
+                nffts += t.powers.size();
+            return nffts;
+        }
     private:
         std::vector<Terms> terms_;
     };
