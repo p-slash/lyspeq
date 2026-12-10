@@ -51,7 +51,7 @@ const fidcosmo::FlatLCDM *cosmo;
 std::unique_ptr<fidcosmo::ArinyoP3DModel> p3d_model;
 std::unique_ptr<ioh::ContMargFile> ioh::continuumMargFileHandler;
 
-bool verbose = true, CONT_MARG_ENABLED = false, KEEP_MATRICES_IN_MEMORY = false;
+bool verbose = true, CONT_MARG_ENABLED = false;
 constexpr bool INPLACE_FFT = true;
 
 // Binning functions for Pell(k)
@@ -852,13 +852,6 @@ void Qu3DEstimator::_createRmatFiles(const std::string &prefix) {
     }
 
     ioh::continuumMargFileHandler->openAllReaders();
-    if (KEEP_MATRICES_IN_MEMORY) {
-        #pragma omp parallel for schedule(static, 8)
-        for (auto &qso : quasars)
-            ioh::continuumMargFileHandler->read(
-                qso->N, qso->qFile->id, qso->_rrmat.get());
-        ioh::continuumMargFileHandler->closeAllReaders();
-    }
     t2 = mytime::timer.getTime();
     LOG::LOGGER.STD("It took %.2f m.\n", t2 - t1);
 }
@@ -951,7 +944,6 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     bins::NUMBER_OF_MULTIPOLES = config.getInteger("NumberOfMultipoles");
     shrink_factor_for_sqrt = config.getDouble("ShrinkFactorForSqrt");
     CONT_MARG_ENABLED = specifics::CONT_LOGLAM_MARG_ORDER > -1;
-    KEEP_MATRICES_IN_MEMORY = config.getInteger("KeepMatricesInMemory") > 0;
 
     if (CONT_MARG_ENABLED && unique_prefix.empty())
         throw std::invalid_argument("Need UniquePrefixTmp when marginalizing.");
@@ -1022,10 +1014,6 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
             _readNeighbors(neighbors_file);
         }
     }
-
-    if (KEEP_MATRICES_IN_MEMORY)
-        for (auto &qso : quasars)
-            qso->allocRmatAndCovMatrices();
 
     bool end_imm = (test_gaussian_field && (mock_grid_res_factor > 1));
     if (CONT_MARG_ENABLED && !end_imm)
@@ -1340,28 +1328,13 @@ std::function<
         std::unique_ptr<CosmicQuasar> &qso, const double *in, double *o
     )> preconditioner;
 
-    if (KEEP_MATRICES_IN_MEMORY) {
-        #pragma omp parallel for schedule(static, 8)
-        for (auto &qso : quasars)
-            qso->cacheCholeskyCov(p3d_model.get(), CONT_MARG_ENABLED,
-                                  small_scale, mp, s);
-
-        preconditioner = [](
-                std::unique_ptr<CosmicQuasar> &qso,
-                const double *input, double *output
-        ) {
-            qso->solveCachedCholesky(input, output);
-        };
-    }
-    else {
-        fidcosmo::ArinyoP3DModel *p = p3d_model.get();
-        preconditioner = [p, small_scale, mp, s](
-                std::unique_ptr<CosmicQuasar> &qso,
-                const double *input, double *output
-        ) {
-            qso->multInvCov(p, input, output, small_scale, mp, s);
-        };
-    }
+    fidcosmo::ArinyoP3DModel *p = p3d_model.get();
+    preconditioner = [p, mp, s](
+            std::unique_ptr<CosmicQuasar> &qso,
+            const double *input, double *output
+    ) {
+        qso->multInvCov<scale>(p, input, output, mp, s);
+    };
 
     return preconditioner;
 }
