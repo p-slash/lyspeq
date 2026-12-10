@@ -250,7 +250,7 @@ namespace fidcosmo {
            P_S = P (1 - exp(-k^2 R_L^2)). */
         double getLongScale() const { return rscale_long; }
 
-        /* Pair-pair derivative table (see RadialDerivTable). With
+        /* Particle-particle (PP) derivative table (see RadialDerivTable). With
            P_2ell(k) = sum_ik theta W_ik(k), it stores for every (ell, node, ik)
            (-1)^ell * int k^2 W_ik(k) j_2ell(k r) dk  at r = node * dr.
            A pair at separation r contributes

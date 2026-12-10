@@ -160,11 +160,11 @@ namespace bins {
             getBinWeight = _triangular_binweight;
         }
         if (USE_PP_DERIVATIVES) {
-            /* Short/long split mirrors the covariance: the pair-pair table
+            /* Short/long split mirrors the covariance: the PP table
                carries W(k) (1 - exp(-k^2 R_L^2)) (compact in r, like xi_S),
                the mesh carries W(k) exp(-k^2 R_L^2). */
             const double rl = p3d_model->getLongScale();
-            LOG::LOGGER.STD("Caching short-range pair-pair derivatives for %d "
+            LOG::LOGGER.STD("Caching short-range PP derivatives for %d "
                             "multipoles and %d k-bands (R_L = %.2f).\n",
                             NUMBER_OF_MULTIPOLES, NUMBER_OF_K_BANDS, rl);
             auto shortKernel = [rl](int ik, double k) {
@@ -1641,7 +1641,7 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
     std::function<double(size_t, size_t)> my_norm = RealField3D::getNormFunc(
         &mesh, other, predeconvolve_cic_window);
 
-    // With pair-pair derivatives, the mesh carries only the long-range part.
+    // With PP derivatives, the mesh carries only the long-range part.
     const double rl2 = bins::USE_PP_DERIVATIVES
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
 
@@ -1832,7 +1832,7 @@ void Qu3DEstimator::multiplyDerivVectors(
     }
 
     /* Mesh part first: it rescales lout and subtracts the within-sightline
-       pairs. With pair-pair derivatives, it is the long-range part only. */
+       pairs. With PP derivatives, it is the long-range part only. */
     if (use_yamamoto) {
         if (other != nullptr)
             throw std::runtime_error(

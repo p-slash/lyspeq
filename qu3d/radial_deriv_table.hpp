@@ -12,8 +12,9 @@
    (ell, ik) c * P_2ell(mu) * T(r) / (2 pi^2); callers histogram
    c * P_2ell(mu) * weights into H and contract H with the table once.
 
-   Used for the cross-sightline pair-pair derivatives (ArinyoP3DModel) and
-   for the within-sightline (BD) derivatives (Qu3DEstimator). */
+   Used for the cross-sightline particle-particle (PP) derivatives
+   (ArinyoP3DModel) and for the within-sightline (BD) derivatives
+   (Qu3DEstimator). */
 class RadialDerivTable {
 public:
     /* K(ell, ik, k): band kernel including any 1/k^N factor. */
@@ -50,7 +51,7 @@ public:
 
     /* acc[ell * Nk + ik] += sum_{node in [lo, hi]}
                              H[ell * h_stride + node] * T[ell][node][ik].
-       h_stride = nodes() for one histogram per ell (pair-pair), or 0 to share
+       h_stride = nodes() for one histogram per ell (PP), or 0 to share
        one histogram across all ell (BD: mu = 1 for every pair). */
     void contract(
             const double *H, int h_stride, int lo, int hi, double *acc
