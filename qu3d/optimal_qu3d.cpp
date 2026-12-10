@@ -1027,6 +1027,13 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     if ((config.getInteger("SubtractBDDerivatives") > 0)
             || bins::USE_PP_DERIVATIVES)
         constructDerivTableBD();
+    
+    if (use_yamamoto) {
+        /* Keep it here in case neighbor search, or other operations, require excessive memory. */
+        LOG::LOGGER.STD("Constructing another mesh for Yamamoto moments.\n");
+        mesh_ya.copy(mesh);
+        mesh_ya.construct(INPLACE_FFT);
+    }
 }
 
 void Qu3DEstimator::reverseInterpolate(RealField3D &m) {
@@ -1715,12 +1722,6 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
             ptr[i] = p3d_model->getSpectroWindow2(i * mesh.k_fund[2]);
         return ptr;
     }();
-
-    if (!mesh_ya) {
-        LOG::LOGGER.STD("Constructing another mesh for Yamamoto moments.\n");
-        mesh_ya.copy(mesh);
-        mesh_ya.construct(INPLACE_FFT);
-    }
 
     /* A_0(k) */
     reverseInterpolate(mesh);
