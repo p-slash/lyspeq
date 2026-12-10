@@ -74,6 +74,7 @@ public:
     double* get() const { return y; }
     int size() const { return N; }
     inline double getX1() const { return x1; }
+    inline double getDx() const { return dx; }
 };
 
 // Stores a copy of z array

@@ -149,6 +149,14 @@ class Qu3DEstimator
     std::function<
         void(std::unique_ptr<CosmicQuasar> &qso, const double *in, double *o)
     > getPreconditioner(double mp=0, double s=1);
+
+    /* Preconditioner for the covariance in multiplyCovVector: the
+       within-sightline block is total (L + S) when PP is on or when
+       max_conj_grad_steps <= 0 (no CG: the block is the model), and
+       long-scale only when the mesh is the whole signal model. */
+    std::function<
+        void(std::unique_ptr<CosmicQuasar> &qso, const double *in, double *o)
+    > getBDPreconditioner();
 public:
     int mock_grid_res_factor;
     bool total_bias_enabled, total_bias_direct_enabled, noise_bias_enabled,

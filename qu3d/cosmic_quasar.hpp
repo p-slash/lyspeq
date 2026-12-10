@@ -38,6 +38,20 @@ struct CompareCosmicQuasarPtr {
 
 #define myQsoDot(Q, X, Y) cblas_ddot(Q->N, Q->X, 1, Q->Y, 1);
 enum class BDScale { Small, Large, Total };
+/* 1D CF table of a scale: S small, L = T - S long, T total. */
+template <BDScale scale>
+static inline const DiscreteCubicInterpolation1D* _whichBDInterp1D(
+        const fidcosmo::ArinyoP3DModel *p3d_model
+) {
+    if constexpr (scale == BDScale::Small)
+        return p3d_model->getInterp1D_S();
+    else if constexpr (scale == BDScale::Large)
+        return p3d_model->getInterp1D_L();
+    else {
+        static_assert(scale == BDScale::Total, "Unsupported BDScale.");
+        return p3d_model->getInterp1D_T();
+    }
+}
 
 class CosmicQuasar {
 private:
@@ -382,10 +396,17 @@ public:
         std::copy_n(input, N, output);
         lapack_int info = LAPACKE_dposv(LAPACK_ROW_MAJOR, 'U', N, 1,
                                         ccov, N, output, 1);
-        if (info != 0)
-            throw std::runtime_error(
-                "CosmicQuasar::multInvCov::LAPACKE_dposv failed with info = "
-                + std::to_string(info));
+        if (info != 0) {
+            LOG::LOGGER.ERR(
+                "CosmicQuasar::multInvCov::LAPACKE_dposv failed for %ld "
+                "with info = %d. Using the diagonal.\n", qFile->id, info);
+            const double var = _whichBDInterp1D<scale>(p3d_model)->get()[0];
+            for (int i = 0; i < N; ++i) {
+                double isigG = isig[i] * growth[i];
+                double diag = alpha + (1.0 + var * isigG * isigG) / s;
+                output[i] = input[i] / diag;
+            }
+        }
     }
 
     /* Within-sightline (BD) derivative, the same algorithm as
@@ -479,29 +500,25 @@ public:
         rng.fillVectorNormal(truth, N);
     }
 
+    template <BDScale scale = BDScale::Total>
     void blockRandom(MyRNG &rng, const fidcosmo::ArinyoP3DModel *p3d_model) {
         double *ccov = GL_CCOV[myomp::getThreadNum()].get();
-        setCov<BDScale::Total>(p3d_model, ccov);
+        setCov<scale>(p3d_model, ccov);
         rng.fillVectorNormal(truth, N);
-        LAPACKE_dpotrf(LAPACK_ROW_MAJOR, 'U', N, ccov, N);
+        lapack_int info = LAPACKE_dpotrf(LAPACK_ROW_MAJOR, 'U', N, ccov, N);
+        if (info != 0) {
+            LOG::LOGGER.ERR(
+                "CosmicQuasar::blockRandom::LAPACKE_dpotrf failed for "
+                "%ld with info = %d. Using the diagonal.\n", qFile->id, info);
+            const double var = _whichBDInterp1D<scale>(p3d_model)->get()[0];
+            for (int i = 0; i < N; ++i) {
+                double isigG = isig[i] * growth[i];
+                truth[i] *= sqrt(1.0 + var * isigG * isigG);
+            }
+            return;
+        }
         cblas_dtrmv(CblasRowMajor, CblasUpper, CblasNoTrans, CblasNonUnit,
                     N, ccov, N, truth, 1);
-    }
-
-    void addBlockRandom(MyRNG &rng, const fidcosmo::ArinyoP3DModel *p3d_model) {
-        double *ccov = GL_CCOV[myomp::getThreadNum()].get();
-
-        setCov<BDScale::Small>(p3d_model, ccov);
-        LAPACKE_dpotrf(LAPACK_ROW_MAJOR, 'U', N, ccov, N);
-        /*if (info != 0) {
-            LOG::LOGGER.STD("Error in CosmicQuasar::blockRandom::LAPACKE_dpotrf");
-        }*/
-        rng.fillVectorNormal(sc_eta, N);
-        cblas_dtrmv(CblasRowMajor, CblasUpper, CblasNoTrans, CblasNonUnit,
-                    N, ccov, N, sc_eta, 1);
-
-        for (int i = 0; i < N; ++i)
-            truth[i] += sc_eta[i];
     }
 
     void multSqrtCov(const fidcosmo::ArinyoP3DModel *p3d_model) {
@@ -637,25 +654,19 @@ public:
         ioh::continuumMargFileHandler->write(ccov, N, qFile->id, fidx);
     }
 
-    /**
-     * @brief Construct the small-scale covariance matrix for this quasar's pixels.
-     *
-     * This function fills the provided ccov array with the covariance matrix for the quasar's pixels,
-     * using a small-scale model ("S"), as defined by the provided cosmological model.
-     * The diagonal and off-diagonal elements are set using the 1D small-scale correlation function.
-     *
-     * @param p3d_model Pointer to the cosmological model providing correlation functions and variances.
-     * @param ccov Pointer to a pre-allocated (N x N) array to be filled with the covariance matrix.
-     * @param alpha Optional additive constant for the diagonal (default 0).
-     * @param s Optional scaling factor for the entire matrix (default 1.0).
-     *
-     * Diagonal: ccov[i * (N + 1)] = alpha + (1 + Var1dS * isig[i]^2 * growth[i]^2) / s
-     * Off-diagonal: ccov[j + i * N] = CorrFunc1dS(chi[j] - chi[i]) * isig[i] * growth[i] * isig[j] * growth[j] / s
-     */
-    void _setCovBase(
-            const DiscreteCubicInterpolation1D *interp1d, double *ccov,
+    /* Within-sightline block of (alpha I + s^-1 [I + N^-1/2 G xi G N^-1/2]):
+         diagonal:     alpha + (1 + xi(0) isigG_i^2) / s
+         off-diagonal: xi(chi_j - chi_i) isigG_i isigG_j / s
+       xi(0) is the first value of the table, so the diagonal and the
+       off-diagonals come from the same table. Only the upper triangle is
+       filled. */
+    template <BDScale scale>
+    void setCov(
+            const fidcosmo::ArinyoP3DModel *p3d_model, double *ccov,
             double alpha=0, double s=1.0
     ) {
+        const DiscreteCubicInterpolation1D *interp1d =
+            _whichBDInterp1D<scale>(p3d_model);
         const double var = interp1d->get()[0];
         for (int i = 0; i < N; ++i) {
             double isigG = isig[i] * growth[i];
@@ -668,21 +679,6 @@ public:
                 double isigG_ij = isigG * isig[j] * growth[j];
                 ccov[j + i * N] = interp1d->evaluate(rz) * isigG_ij / s;
             }
-        }
-    }
-    template <BDScale scale>
-    void setCov(
-            const fidcosmo::ArinyoP3DModel *p3d_model, double *ccov,
-            double alpha=0, double s=1.0
-    ) {
-        if constexpr (scale == BDScale::Small) {
-            _setCovBase(p3d_model->getInterp1D_S(), ccov, alpha, s);
-        // } else if constexpr (scale == BDScale::Large) {
-        //     _setCovBase(p3d_model->getInterp1D_L(), ccov, alpha, s);
-        } else if constexpr (scale == BDScale::Total) {
-            _setCovBase(p3d_model->getInterp1D_T(), ccov, alpha, s);
-        } else {
-            throw std::invalid_argument("Invalid BDScale value.");
         }
     }
 

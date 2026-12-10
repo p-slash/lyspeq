@@ -972,9 +972,9 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     p3d_model->construct();
     p3d_model->calcVarLss(pp_enabled);
     LOG::LOGGER.STD(
-        "VarLSS: %.3e. Var1dT: %.3e. Var1dS: %.3e.\n",
+        "VarLSS: %.3e. Var1dT: %.3e. Var1dS: %.3e. Var1dL: %.3e.\n",
         p3d_model->getVarLss(), p3d_model->getVar1dT(),
-        p3d_model->getVar1dS());
+        p3d_model->getVar1dS(), p3d_model->getVar1dL());
     logPmodel();
     bins::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
     bins::setBinningFunctions(
@@ -1344,6 +1344,18 @@ std::function<
 }
 
 
+std::function<
+    void(std::unique_ptr<CosmicQuasar> &qso, const double *in, double *o)
+> Qu3DEstimator::getBDPreconditioner() {
+    /* Without CG (max_conj_grad_steps <= 0), the block-diagonal total
+       covariance is the model itself. With CG, it preconditions
+       multiplyCovVector, which has no short-scale part without PP. */
+    if (pp_enabled || max_conj_grad_steps <= 0)
+        return getPreconditioner<BDScale::Total>();
+    return getPreconditioner<BDScale::Large>();
+}
+
+
 void Qu3DEstimator::preconditionerSolution() {
     double dt = mytime::timer.getTime();
 
@@ -1415,7 +1427,7 @@ void Qu3DEstimator::conjugateGradientDescent() {
     if (verbose)
         LOG::LOGGER.STD("  Entered conjugateGradientDescent.\n");
     
-    auto preconditioner = getPreconditioner();
+    auto preconditioner = getBDPreconditioner();
 
     if (CONT_MARG_ENABLED) {
         /* Marginalize. Then, initial guess */

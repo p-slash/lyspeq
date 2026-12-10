@@ -230,7 +230,8 @@ void Qu3DEstimator::replaceDeltasWithGaussianField() {
 
         #pragma omp parallel for schedule(dynamic, 4)
         for (auto &qso : quasars)
-            qso->blockRandom(rngs[myomp::getThreadNum()], p3d_model.get());
+            qso->blockRandom<BDScale::Total>(
+                rngs[myomp::getThreadNum()], p3d_model.get());
     }
     else {
         if (verbose)
