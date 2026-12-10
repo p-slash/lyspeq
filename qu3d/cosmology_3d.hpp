@@ -184,6 +184,9 @@ namespace fidcosmo {
             y *= y;
             return y;
         }
+        
+        DiscreteCubicInterpolation1D* getInterp1D_S() const { return interp1d_cfS.get(); }
+        DiscreteCubicInterpolation1D* getInterp1D_T() const { return interp1d_cfT.get(); }
 
         double evalCorrFunc1dT(float rz) const {
             /* Evaluate total (L + S) 1D CF using interpolation.

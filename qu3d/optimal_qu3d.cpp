@@ -971,7 +971,10 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     LOG::LOGGER.STD("Calculating cosmology model.\n");
     p3d_model->construct();
     p3d_model->calcVarLss(pp_enabled);
-    LOG::LOGGER.STD("VarLSS: %.3e.\n", p3d_model->getVarLss());
+    LOG::LOGGER.STD(
+        "VarLSS: %.3e. Var1dT: %.3e. Var1dS: %.3e.\n",
+        p3d_model->getVarLss(), p3d_model->getVar1dT(),
+        p3d_model->getVar1dS());
     logPmodel();
     bins::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
     bins::setBinningFunctions(
@@ -1321,9 +1324,10 @@ bool Qu3DEstimator::calculateExactResidual(
 }
 
 
+template <BDScale scale>
 std::function<
     void(std::unique_ptr<CosmicQuasar> &qso, const double *in, double *o)
-> Qu3DEstimator::getPreconditioner(bool small_scale, double mp, double s) {
+> Qu3DEstimator::getPreconditioner(double mp, double s) {
     std::function<void(
         std::unique_ptr<CosmicQuasar> &qso, const double *in, double *o
     )> preconditioner;
@@ -1348,7 +1352,7 @@ void Qu3DEstimator::preconditionerSolution() {
         #pragma omp parallel for schedule(static, 8)
         for (auto &qso : quasars) {
             double *rrmat = qso->multInputWithMarg(qso->truth);
-            qso->multInvCov(p3d_model.get(), qso->in_isig, qso->search.get());
+            qso->multInvCov<BDScale::Total>(p3d_model.get(), qso->in_isig, qso->search.get());
             cblas_dsymv(CblasRowMajor, CblasUpper, qso->N, 1.0,
                         rrmat, qso->N, qso->search.get(), 1,
                         0, qso->in, 1);
@@ -1361,7 +1365,7 @@ void Qu3DEstimator::preconditionerSolution() {
     else {
         #pragma omp parallel for schedule(dynamic, 8)
         for (auto &qso : quasars) {
-            qso->multInvCov(p3d_model.get(), qso->truth, qso->in);
+            qso->multInvCov<BDScale::Total>(p3d_model.get(), qso->truth, qso->in);
             qso->multIsigInVector();
         }
     }
@@ -1372,6 +1376,7 @@ void Qu3DEstimator::preconditionerSolution() {
 
 
 void Qu3DEstimator::conjugateGradientDescent() {
+    /* Assumes truth is already multiplied by N^-1/2 */
     if (max_conj_grad_steps <= 0) {
         preconditionerSolution();
         return;

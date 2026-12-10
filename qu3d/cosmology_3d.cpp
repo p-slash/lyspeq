@@ -342,6 +342,7 @@ void ArinyoP3DModel::calcVarLss(bool pp_enabled) {
     constexpr int nlnk = 32*188/*=6016*/;
     const double dlnk = (LNKMAX - LNKMIN) / (nlnk - 1);
     double powers_kperp[nlnk];
+    _bd_long_only = !pp_enabled;
 
     std::function<double(double)> eval_ls_supp;
     if (pp_enabled)

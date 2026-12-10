@@ -145,9 +145,10 @@ class Qu3DEstimator
         for (auto &qso : quasars)
             preconditioner(qso, qso->(input), qso->(output));
     */
+   template<BDScale scale = BDScale::Total>
     std::function<
         void(std::unique_ptr<CosmicQuasar> &qso, const double *in, double *o)
-    > getPreconditioner(bool small_scale=false, double mp=0, double s=1);
+    > getPreconditioner(double mp=0, double s=1);
 public:
     int mock_grid_res_factor;
     bool total_bias_enabled, total_bias_direct_enabled, noise_bias_enabled,

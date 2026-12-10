@@ -97,7 +97,7 @@ void Qu3DEstimator::conjugateGradientIpH(double m, double s) {
     if (verbose)
         LOG::LOGGER.STD("  Entered conjugateGradientIpH.\n");
     
-    auto preconditioner = getPreconditioner(true, mp, s);
+    auto preconditioner = getPreconditioner<BDScale::Small>(mp, s);
 
     /* Initial guess */
     #pragma omp parallel for schedule(dynamic, 4)
