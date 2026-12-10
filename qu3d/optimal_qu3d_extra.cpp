@@ -223,7 +223,7 @@ void Qu3DEstimator::constructDerivTableBD() {
         rmax_bd = std::max(rmax_bd, DChi);
     }
 
-    /* Must match the mesh derivative it is subtracted from: with pair-pair
+    /* Must match the mesh derivative it is subtracted from: with PP
        derivatives the mesh carries only the long-range part. */
     const double rl2 = bins::USE_PP_DERIVATIVES
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;

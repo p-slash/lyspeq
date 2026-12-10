@@ -97,7 +97,7 @@ void Qu3DEstimator::conjugateGradientIpH(double m, double s) {
     if (verbose)
         LOG::LOGGER.STD("  Entered conjugateGradientIpH.\n");
     
-    auto preconditioner = getPreconditioner(true, mp, s);
+    auto preconditioner = getPreconditioner<BDScale::Small>(mp, s);
 
     /* Initial guess */
     #pragma omp parallel for schedule(dynamic, 4)
@@ -230,7 +230,8 @@ void Qu3DEstimator::replaceDeltasWithGaussianField() {
 
         #pragma omp parallel for schedule(dynamic, 4)
         for (auto &qso : quasars)
-            qso->blockRandom(rngs[myomp::getThreadNum()], p3d_model.get());
+            qso->blockRandom<BDScale::Total>(
+                rngs[myomp::getThreadNum()], p3d_model.get());
     }
     else {
         if (verbose)
@@ -685,7 +686,7 @@ void Qu3DEstimator::estimateFisherDirect() {
     KNOWN ISSUE (UsePairPairDerivatives > 0 or UseYamamotoDerivatives > 0):
     Step 6 must be the bilinear form (C^-1 Qk' z)^T Qk (C^-1 z). The mesh
     path does this through `other` (mesh_fh holds FFT[C^-1 z]). The
-    pair-pair part (CosmicQuasar::multPpDerivative) ignores `other` and
+    PP part (CosmicQuasar::multPpDerivative) ignores `other` and
     uses qso->in on both sides, i.e. (C^-1 Qk' z)^T Qk (C^-1 Qk' z), whose
     expectation is Tr[Qk'^T C^-1 Qk C^-1 Qk'], not Tr[C^-1 Qk C^-1 Qk'].
     The Yamamoto mesh path throws for other != nullptr.

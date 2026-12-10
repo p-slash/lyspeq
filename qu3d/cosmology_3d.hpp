@@ -116,7 +116,7 @@ namespace fidcosmo {
 
         std::unique_ptr<INTERP_COSMO_2D> interp2d_cfS;
         std::unique_ptr<DiscreteCubicInterpolation1D>
-            interp1d_pT, interp1d_cfS, interp1d_cfT;
+            interp1d_pT, interp1d_cfS, interp1d_cfT, interp1d_cfL;
         MultipoleInterpolation xi_ell_T, p3d_ell_T;
 
         RadialDerivTable deriv_table_;
@@ -126,6 +126,7 @@ namespace fidcosmo {
         void _cacheInterp2D();
         void _construcP1D();
         void _getCorrFunc2dS();
+        void _getCorrFunc1dL();
         void _calcMultipoles();
 
         double tophat2(double r2) const {
@@ -184,6 +185,10 @@ namespace fidcosmo {
             y *= y;
             return y;
         }
+        
+        DiscreteCubicInterpolation1D* getInterp1D_S() const { return interp1d_cfS.get(); }
+        DiscreteCubicInterpolation1D* getInterp1D_T() const { return interp1d_cfT.get(); }
+        DiscreteCubicInterpolation1D* getInterp1D_L() const { return interp1d_cfL.get(); }
 
         double evalCorrFunc1dT(float rz) const {
             /* Evaluate total (L + S) 1D CF using interpolation.
@@ -204,6 +209,7 @@ namespace fidcosmo {
 
         double getVar1dS() const { return interp1d_cfS->get()[0]; }
         double getVar1dT() const { return interp1d_cfT->get()[0]; }
+        double getVar1dL() const { return interp1d_cfL->get()[0]; }
 
         #ifndef NUSE_LOGR_INTERP
             double evalCorrFunc2dS(float rperp, float rz) const {
@@ -247,7 +253,7 @@ namespace fidcosmo {
            P_S = P (1 - exp(-k^2 R_L^2)). */
         double getLongScale() const { return rscale_long; }
 
-        /* Pair-pair derivative table (see RadialDerivTable). With
+        /* Particle-particle (PP) derivative table (see RadialDerivTable). With
            P_2ell(k) = sum_ik theta W_ik(k), it stores for every (ell, node, ik)
            (-1)^ell * int k^2 W_ik(k) j_2ell(k r) dk  at r = node * dr.
            A pair at separation r contributes

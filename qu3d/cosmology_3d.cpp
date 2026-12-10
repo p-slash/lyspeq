@@ -322,6 +322,7 @@ void ArinyoP3DModel::construct() {
     _construcP1D();
     _cacheInterp2D();
     _getCorrFunc2dS();
+    _getCorrFunc1dL();
     _calcMultipoles();
 }
 
@@ -535,6 +536,23 @@ void ArinyoP3DModel::_getCorrFunc2dS() {
 
     interp1d_cfS = interp2d_cfS->get1dSliceX<DiscreteCubicInterpolation1D>(
         interp2d_cfS->getY1());
+}
+
+
+void ArinyoP3DModel::_getCorrFunc1dL() {
+    /* Long-scale 1D CF xi_L = xi_T - xi_S on the xi_T grid (log2 r), so
+       that its first value is the long-scale variance used on the
+       diagonal of the within-sightline covariance. */
+    const double x1 = interp1d_cfT->getX1(), dx = interp1d_cfT->getDx();
+    const int n = interp1d_cfT->size();
+    const double *cfT = interp1d_cfT->get();
+    std::vector<double> cfL(n);
+
+    for (int i = 0; i < n; ++i)
+        cfL[i] = cfT[i] - interp1d_cfS->evaluate(x1 + i * dx);
+
+    interp1d_cfL = std::make_unique<DiscreteCubicInterpolation1D>(
+        x1, dx, n, cfL.data());
 }
 
 

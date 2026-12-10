@@ -78,7 +78,7 @@ const config_map qu3d_default_parameters ({
     {"PadeOrder", "4"}, {"ShrinkFactorForSqrt", "0.0"},
     {"TestHsqrt", "-1"}, {"UniquePrefixTmp", ""}, {"NeighborsCache", ""},
     {"DeconvolveCICWindow", "1"}, {"MixtureFactorForAs", "1.0"},
-    {"ReverseInterpolationThreadNum", "3"}, {"KeepMatricesInMemory", "0"},
+    {"ReverseInterpolationThreadNum", "3"},
     {"PowerSpectrumBinningMethod", "1"}, {"EstimateKtoNPower", "2"},
     {"UsePpDerivatives", "-1"}, {"UseYamamotoDerivatives", "-1"}
 });
@@ -145,9 +145,18 @@ class Qu3DEstimator
         for (auto &qso : quasars)
             preconditioner(qso, qso->(input), qso->(output));
     */
+   template<BDScale scale = BDScale::Total>
     std::function<
         void(std::unique_ptr<CosmicQuasar> &qso, const double *in, double *o)
-    > getPreconditioner(bool small_scale=false, double mp=0, double s=1);
+    > getPreconditioner(double mp=0, double s=1);
+
+    /* Preconditioner for the covariance in multiplyCovVector: the
+       within-sightline block is total (L + S) when PP is on or when
+       max_conj_grad_steps <= 0 (no CG: the block is the model), and
+       long-scale only when the mesh is the whole signal model. */
+    std::function<
+        void(std::unique_ptr<CosmicQuasar> &qso, const double *in, double *o)
+    > getBDPreconditioner();
 public:
     int mock_grid_res_factor;
     bool total_bias_enabled, total_bias_direct_enabled, noise_bias_enabled,

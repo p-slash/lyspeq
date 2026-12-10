@@ -51,7 +51,7 @@ const fidcosmo::FlatLCDM *cosmo;
 std::unique_ptr<fidcosmo::ArinyoP3DModel> p3d_model;
 std::unique_ptr<ioh::ContMargFile> ioh::continuumMargFileHandler;
 
-bool verbose = true, CONT_MARG_ENABLED = false, KEEP_MATRICES_IN_MEMORY = false;
+bool verbose = true, CONT_MARG_ENABLED = false;
 constexpr bool INPLACE_FFT = true;
 
 // Binning functions for Pell(k)
@@ -160,11 +160,11 @@ namespace bins {
             getBinWeight = _triangular_binweight;
         }
         if (USE_PP_DERIVATIVES) {
-            /* Short/long split mirrors the covariance: the pair-pair table
+            /* Short/long split mirrors the covariance: the PP table
                carries W(k) (1 - exp(-k^2 R_L^2)) (compact in r, like xi_S),
                the mesh carries W(k) exp(-k^2 R_L^2). */
             const double rl = p3d_model->getLongScale();
-            LOG::LOGGER.STD("Caching short-range pair-pair derivatives for %d "
+            LOG::LOGGER.STD("Caching short-range PP derivatives for %d "
                             "multipoles and %d k-bands (R_L = %.2f).\n",
                             NUMBER_OF_MULTIPOLES, NUMBER_OF_K_BANDS, rl);
             auto shortKernel = [rl](int ik, double k) {
@@ -852,13 +852,6 @@ void Qu3DEstimator::_createRmatFiles(const std::string &prefix) {
     }
 
     ioh::continuumMargFileHandler->openAllReaders();
-    if (KEEP_MATRICES_IN_MEMORY) {
-        #pragma omp parallel for schedule(static, 8)
-        for (auto &qso : quasars)
-            ioh::continuumMargFileHandler->read(
-                qso->N, qso->qFile->id, qso->_rrmat.get());
-        ioh::continuumMargFileHandler->closeAllReaders();
-    }
     t2 = mytime::timer.getTime();
     LOG::LOGGER.STD("It took %.2f m.\n", t2 - t1);
 }
@@ -951,7 +944,6 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     bins::NUMBER_OF_MULTIPOLES = config.getInteger("NumberOfMultipoles");
     shrink_factor_for_sqrt = config.getDouble("ShrinkFactorForSqrt");
     CONT_MARG_ENABLED = specifics::CONT_LOGLAM_MARG_ORDER > -1;
-    KEEP_MATRICES_IN_MEMORY = config.getInteger("KeepMatricesInMemory") > 0;
 
     if (CONT_MARG_ENABLED && unique_prefix.empty())
         throw std::invalid_argument("Need UniquePrefixTmp when marginalizing.");
@@ -979,7 +971,10 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     LOG::LOGGER.STD("Calculating cosmology model.\n");
     p3d_model->construct();
     p3d_model->calcVarLss(pp_enabled);
-    LOG::LOGGER.STD("VarLSS: %.3e.\n", p3d_model->getVarLss());
+    LOG::LOGGER.STD(
+        "VarLSS: %.3e. Var1dT: %.3e. Var1dS: %.3e. Var1dL: %.3e.\n",
+        p3d_model->getVarLss(), p3d_model->getVar1dT(),
+        p3d_model->getVar1dS(), p3d_model->getVar1dL());
     logPmodel();
     bins::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
     bins::setBinningFunctions(
@@ -1022,10 +1017,6 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
             _readNeighbors(neighbors_file);
         }
     }
-
-    if (KEEP_MATRICES_IN_MEMORY)
-        for (auto &qso : quasars)
-            qso->allocRmatAndCovMatrices();
 
     bool end_imm = (test_gaussian_field && (mock_grid_res_factor > 1));
     if (CONT_MARG_ENABLED && !end_imm)
@@ -1333,37 +1324,35 @@ bool Qu3DEstimator::calculateExactResidual(
 }
 
 
+template <BDScale scale>
 std::function<
     void(std::unique_ptr<CosmicQuasar> &qso, const double *in, double *o)
-> Qu3DEstimator::getPreconditioner(bool small_scale, double mp, double s) {
+> Qu3DEstimator::getPreconditioner(double mp, double s) {
     std::function<void(
         std::unique_ptr<CosmicQuasar> &qso, const double *in, double *o
     )> preconditioner;
 
-    if (KEEP_MATRICES_IN_MEMORY) {
-        #pragma omp parallel for schedule(static, 8)
-        for (auto &qso : quasars)
-            qso->cacheCholeskyCov(p3d_model.get(), CONT_MARG_ENABLED,
-                                  small_scale, mp, s);
-
-        preconditioner = [](
-                std::unique_ptr<CosmicQuasar> &qso,
-                const double *input, double *output
-        ) {
-            qso->solveCachedCholesky(input, output);
-        };
-    }
-    else {
-        fidcosmo::ArinyoP3DModel *p = p3d_model.get();
-        preconditioner = [p, small_scale, mp, s](
-                std::unique_ptr<CosmicQuasar> &qso,
-                const double *input, double *output
-        ) {
-            qso->multInvCov(p, input, output, small_scale, mp, s);
-        };
-    }
+    fidcosmo::ArinyoP3DModel *p = p3d_model.get();
+    preconditioner = [p, mp, s](
+            std::unique_ptr<CosmicQuasar> &qso,
+            const double *input, double *output
+    ) {
+        qso->multInvCov<scale>(p, input, output, mp, s);
+    };
 
     return preconditioner;
+}
+
+
+std::function<
+    void(std::unique_ptr<CosmicQuasar> &qso, const double *in, double *o)
+> Qu3DEstimator::getBDPreconditioner() {
+    /* Without CG (max_conj_grad_steps <= 0), the block-diagonal total
+       covariance is the model itself. With CG, it preconditions
+       multiplyCovVector, which has no short-scale part without PP. */
+    if (pp_enabled || max_conj_grad_steps <= 0)
+        return getPreconditioner<BDScale::Total>();
+    return getPreconditioner<BDScale::Large>();
 }
 
 
@@ -1375,7 +1364,7 @@ void Qu3DEstimator::preconditionerSolution() {
         #pragma omp parallel for schedule(static, 8)
         for (auto &qso : quasars) {
             double *rrmat = qso->multInputWithMarg(qso->truth);
-            qso->multInvCov(p3d_model.get(), qso->in_isig, qso->search.get());
+            qso->multInvCov<BDScale::Total>(p3d_model.get(), qso->in_isig, qso->search.get());
             cblas_dsymv(CblasRowMajor, CblasUpper, qso->N, 1.0,
                         rrmat, qso->N, qso->search.get(), 1,
                         0, qso->in, 1);
@@ -1388,7 +1377,7 @@ void Qu3DEstimator::preconditionerSolution() {
     else {
         #pragma omp parallel for schedule(dynamic, 8)
         for (auto &qso : quasars) {
-            qso->multInvCov(p3d_model.get(), qso->truth, qso->in);
+            qso->multInvCov<BDScale::Total>(p3d_model.get(), qso->truth, qso->in);
             qso->multIsigInVector();
         }
     }
@@ -1399,6 +1388,7 @@ void Qu3DEstimator::preconditionerSolution() {
 
 
 void Qu3DEstimator::conjugateGradientDescent() {
+    /* Assumes truth is already multiplied by N^-1/2 */
     if (max_conj_grad_steps <= 0) {
         preconditionerSolution();
         return;
@@ -1437,7 +1427,7 @@ void Qu3DEstimator::conjugateGradientDescent() {
     if (verbose)
         LOG::LOGGER.STD("  Entered conjugateGradientDescent.\n");
     
-    auto preconditioner = getPreconditioner();
+    auto preconditioner = getBDPreconditioner();
 
     if (CONT_MARG_ENABLED) {
         /* Marginalize. Then, initial guess */
@@ -1663,7 +1653,7 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
     std::function<double(size_t, size_t)> my_norm = RealField3D::getNormFunc(
         &mesh, other, predeconvolve_cic_window);
 
-    // With pair-pair derivatives, the mesh carries only the long-range part.
+    // With PP derivatives, the mesh carries only the long-range part.
     const double rl2 = bins::USE_PP_DERIVATIVES
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
 
@@ -1854,7 +1844,7 @@ void Qu3DEstimator::multiplyDerivVectors(
     }
 
     /* Mesh part first: it rescales lout and subtracts the within-sightline
-       pairs. With pair-pair derivatives, it is the long-range part only. */
+       pairs. With PP derivatives, it is the long-range part only. */
     if (use_yamamoto) {
         if (other != nullptr)
             throw std::runtime_error(
