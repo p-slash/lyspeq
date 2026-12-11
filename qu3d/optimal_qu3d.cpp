@@ -628,6 +628,8 @@ void Qu3DEstimator::_findNeighbors() {
           only directions with chord <= radius / chi_min can be neighbours
           (equirectangular: angular separation <= radius / radial).
        2. Exact pixel-pair test with early exit (CosmicQuasar::isNeighbor). */
+    /* This is only called on the root process */
+    assert (mympi::this_pe == 0);
     double t1 = mytime::timer.getTime(), t2 = 0;
     const double radius2 = radius * radius;
     const int nq = quasars.size();
@@ -696,9 +698,8 @@ void Qu3DEstimator::_findNeighbors() {
 
 
 void Qu3DEstimator::_saveNeighbors() {
-    if (mympi::this_pe != 0) {
-        mympi::barrier();  return;
-    }
+    /* This is only called on the root process */
+    assert (mympi::this_pe == 0);
 
     int status = 0;
 
@@ -743,7 +744,6 @@ void Qu3DEstimator::_saveNeighbors() {
         ++irow;
     }
 
-    mympi::barrier();
     LOG::LOGGER.STD("Neighbors cache saved as %s\n", out_fname.c_str());
 }
 
@@ -1016,6 +1016,7 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
                 neighbors_file = "!" + process::FNAME_BASE + "-quasar-neighbors.fits";
             _readNeighbors(neighbors_file);
         }
+        mympi::barrier();
     }
 
     bool end_imm = (test_gaussian_field && (mock_grid_res_factor > 1));
