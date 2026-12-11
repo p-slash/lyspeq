@@ -182,7 +182,8 @@ void Qu3DEstimator::constructDerivTableBD() {
        G_ik(k) = W_ik(k) e^{-k^2 R_L^2},
        M_{L,L}(k) = (2L + 1) int_0^1 dx P_L(x)^2 S^2(k x).
        Only the diagonal L' = L term of the window's Legendre mixing is kept.
-       The 1 / (2 pi^2) factor is applied in CosmicQuasar::multDerivativeBD. */
+       The 1 / (2 pi^2) factor is applied in Qu3DEstimator::subtractDerivBD
+       and CosmicQuasar::subtractDerivBDFromTruthIsig. */
     constexpr int NK_WINDOW = 2001, GL_POINTS = 64;
     LOG::LOGGER.STD("Constructing table for derivative of BD.\n");
     double t1 = mytime::timer.getTime();

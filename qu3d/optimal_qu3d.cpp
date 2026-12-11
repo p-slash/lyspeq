@@ -1890,10 +1890,21 @@ void Qu3DEstimator::subtractDerivBD(double *mesh_estimate) {
     double *lout = _lout.get();
     std::fill_n(lout, bins::NUMBER_OF_P_BANDS, 0);
 
-    const int nmax = bins::NUMBER_OF_P_BANDS;
-    #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 4)
+    /* Sum the pair histograms of all quasars, then contract with the table
+       once: the contraction is linear and the same for every quasar. This
+       streams the table once instead of once per quasar. */
+    const int nr = deriv_bd_table.nodes();
+    std::vector<double> Hsum(nr, 0.0);
+    double *H = Hsum.data();
+
+    #pragma omp parallel for reduction(+:H[:nr]) schedule(dynamic, 4)
     for (auto &qso : quasars)
-        qso->multDerivativeBD(deriv_bd_table, lout);
+        qso->histogramBD(deriv_bd_table, H);
+
+    // BD pairs use mu = 1, so their histogram is common to every ell; zero
+    // h_stride prevents contract() from offsetting H by ell * nodes().
+    deriv_bd_table.contract(H, 0, 0, nr - 1, lout);
+    cblas_dscal(bins::NUMBER_OF_P_BANDS, 1.0 / (2.0 * MY_PI * MY_PI), lout, 1);
 
     for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i)
         mesh_estimate[i] -= lout[i];

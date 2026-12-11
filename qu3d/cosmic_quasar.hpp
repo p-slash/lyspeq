@@ -409,47 +409,33 @@ public:
         }
     }
 
-    /* Within-sightline (BD) derivative, the same algorithm as
-       multPpDerivative: every pair (i, j) on this sightline has mu = 1, so
-       P_2ell(mu) = 1 and one histogram in r is shared by all multipoles.
-       outbins[ell * Nk + ik] += sum_ij in_i in_j T(ell, ik, r_ij) / (2 pi^2).
+    /* Within-sightline (BD) pair histogram. Every pair (i, j) on this
+       sightline has mu = 1, so P_2ell(mu) = 1 and one histogram in r serves
+       all multipoles. Adds sum_ij in_i in_j w(r_ij) into H (size T.nodes()),
+       so that the BD derivative is
+           outbins[ell * Nk + ik] = T.contract(H) / (2 pi^2).
+       The contraction is linear and the same for every quasar, so callers
+       sum H over quasars and contract once (Qu3DEstimator::subtractDerivBD).
        in is multiplied by growth in multiplyDerivVectors. */
-    void multDerivativeBD(const RadialDerivTable &T, double *outbins) {
-        constexpr double norm = 1.0 / (2.0 * MY_PI * MY_PI);
-        const int Ntotal = T.ntotal(), Nr = T.nodes();
-
-        // Thread-local histogram; only [lo, hi] is touched and reset.
-        thread_local auto H = std::make_unique<double[]>(Nr);
-
-        int lo = 0, hi = 3;
+    void histogramBD(const RadialDerivTable &T, double *H) const {
         double w[4];
 
         // Diagonal: r = 0 lands on node 0 with weights (1, 0, 0, 0).
         for (int i = 0; i < N; ++i)
             H[0] += in[i] * in[i];
 
-        // Off-diagonal: (i, j) and (j, i).
+        // Off-diagonal: (i, j) and (j, i). chi is sorted, so r >= 0.
         for (int i = 0; i < N; ++i) {
             const double ci = 2.0 * in[i];
             for (int j = i + 1; j < N; ++j) {
-                const double r = fabs(chi[j] - chi[i]), c = ci * in[j];
-                const int base = T.weights(r, w);
-                hi = std::max(hi, base + 3);
-                double *h = H.get() + base;
+                const double r = chi[j] - chi[i], c = ci * in[j];
+                double *h = H + T.weights(r, w);
                 h[0] += c * w[0];
                 h[1] += c * w[1];
                 h[2] += c * w[2];
                 h[3] += c * w[3];
             }
         }
-
-        double *acc = GL_CCOV[myomp::getThreadNum()].get();
-        std::fill_n(acc, Ntotal, 0);
-        T.contract(H.get(), 0, lo, hi, acc);
-        std::fill(H.get() + lo, H.get() + hi + 1, 0.0);
-
-        for (int i = 0; i < Ntotal; ++i)
-            outbins[i] += norm * acc[i];
     }
 
     /* truth = isig * growth * (forwardInterpolate(mesh) - D_jj . residual),
