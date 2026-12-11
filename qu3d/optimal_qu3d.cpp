@@ -60,10 +60,6 @@ namespace bins {
     double DK_BIN = 0;
     bool BINNING_IS_TOPHAT = true, USE_PP_DERIVATIVES = false;
     std::function<void(double, double, double, double*)> pellBinningFunction;
-    /* Bins val into a single k spectrum output[ik] (no mu dependence).
-       Used by the Yamamoto estimator, which applies the Legendre
-       coefficients after binning. */
-    std::function<void(double, double, double*)> kBinningFunction;
     std::function<double(int, double)> getBinWeight;
     inline double knpower(double k) {
         return N_KNPELL == 0 ? 1.0 : fast_pow(k, N_KNPELL);
@@ -100,12 +96,12 @@ namespace bins {
         }
     }
 
-    void _tophat_binning_k(double val, double kt, double *output) {
+    inline void _tophat_binning_k(double val, double kt, double *output) {
         int ik = (kt - KBAND_EDGES[0]) / DK_BIN;
         output[ik] += val / knpower(kt);
     }
 
-    void _triangular_binning_k(double val, double kt, double *output) {
+    inline void _triangular_binning_k(double val, double kt, double *output) {
         int ik = (kt - KBAND_EDGES[0]) / DK_BIN, ik2;
         if (kt > KBAND_CENTERS[ik])
             ik2 = std::min(NUMBER_OF_K_BANDS - 1, ik + 1);
@@ -151,12 +147,10 @@ namespace bins {
                         BINNING_IS_TOPHAT ? "tophat" : "triangular", N_KNPELL);
         if (BINNING_IS_TOPHAT) {
             pellBinningFunction = _tophat_binning;
-            kBinningFunction = _tophat_binning_k;
             getBinWeight = _tophat_binweight;
         }
         else {
             pellBinningFunction = _triangular_binning;
-            kBinningFunction = _triangular_binning_k;
             getBinWeight = _triangular_binweight;
         }
         if (USE_PP_DERIVATIVES) {
@@ -1757,6 +1751,54 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
         }
     }
 
+    /* One sweep over the k-ball for a term: lk[ik] += binned
+       Re[w A_0(k) FFT[xhat^p f]*(k)] coeff khat^p, with no mu dependence
+       (the Legendre coefficients are applied after binning). bin_k is a
+       lambda, so each binning choice gets its own instantiation with the
+       binning call inlined instead of an indirect call per mode. */
+    auto sweepTerm = [&](
+            auto bin_k, const std::array<int, 3> &p, double coeff, double *lk
+    ) {
+        #pragma omp parallel for reduction(+:lk[:nk]) schedule(dynamic, 4)
+        for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
+            double kx, ky;
+            const double kperp = mesh.getKperpFromIperp(jxy, kx, ky);
+
+            if ((fabs(kx) < specifics::MIN_KPERP) || (fabs(ky) < specifics::MIN_KPERP))
+                continue;
+            if (kperp >= KMAX_EDGE)
+                continue;
+
+            const double kperp2 = kperp * kperp;
+            const size_t jj = mesh.ngrid_kz * jxy;
+
+            for (size_t jz = mesh_kz_min; jz < mesh_kz_max; ++jz) {
+                if ((jz == 0) && (jxy == 0))
+                    continue;
+
+                const double kz = jz * mesh.k_fund[2],
+                             kt = sqrt(kz * kz + kperp2);
+                if (kt < bins::KBAND_EDGES[0])  continue;
+                if (kt >= KMAX_EDGE)  break;
+
+                const double ikt = 1.0 / kt,
+                             khat[3] = {kx * ikt, ky * ikt, kz * ikt};
+                const auto &a = mesh.field_k[jj + jz],
+                           &f = mesh_ya.field_k[jj + jz];
+
+                // Re[w A_0(k) FFT[xhat^p f]*(k)]
+                const double val = coeff * yama::getHatWeight(khat, p)
+                    * (a.real() * f.real() + a.imag() * f.imag());
+                bin_k(val, kt, lk);
+            }
+        }
+    };
+
+    auto tophat_k = [](double val, double kt, double *o) {
+        bins::_tophat_binning_k(val, kt, o); };
+    auto triangular_k = [](double val, double kt, double *o) {
+        bins::_triangular_binning_k(val, kt, o); };
+
     std::vector<double> lout_k(nk);
     for (int n1 = 0; n1 < bins::NUMBER_OF_MULTIPOLES; ++n1) {
         const yama::Terms &terms = yamamoto->getTerms(n1);
@@ -1774,39 +1816,10 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
                 mesh_ya.rawFftX2K();
             }
 
-            #pragma omp parallel for reduction(+:lk_ptr[:nk]) schedule(dynamic, 4)
-            for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
-                double kx, ky;
-                const double kperp = mesh.getKperpFromIperp(jxy, kx, ky);
-
-                if ((fabs(kx) < specifics::MIN_KPERP) || (fabs(ky) < specifics::MIN_KPERP))
-                    continue;
-                if (kperp >= KMAX_EDGE)
-                    continue;
-
-                const double kperp2 = kperp * kperp;
-                const size_t jj = mesh.ngrid_kz * jxy;
-
-                for (size_t jz = mesh_kz_min; jz < mesh_kz_max; ++jz) {
-                    if ((jz == 0) && (jxy == 0))
-                        continue;
-
-                    const double kz = jz * mesh.k_fund[2],
-                                 kt = sqrt(kz * kz + kperp2);
-                    if (kt < bins::KBAND_EDGES[0])  continue;
-                    if (kt >= KMAX_EDGE)  break;
-
-                    const double ikt = 1.0 / kt,
-                                 khat[3] = {kx * ikt, ky * ikt, kz * ikt};
-                    const auto &a = mesh.field_k[jj + jz],
-                               &f = mesh_ya.field_k[jj + jz];
-
-                    // Re[w A_0(k) FFT[xhat^p f]*(k)]
-                    const double val = coeff * yama::getHatWeight(khat, p)
-                        * (a.real() * f.real() + a.imag() * f.imag());
-                    bins::kBinningFunction(val, kt, lk_ptr);
-                }
-            }
+            if (bins::BINNING_IS_TOPHAT)
+                sweepTerm(tophat_k, p, coeff, lk_ptr);
+            else
+                sweepTerm(triangular_k, p, coeff, lk_ptr);
         }
 
         // L_{2ell, 2n} = 0 for ell < n
