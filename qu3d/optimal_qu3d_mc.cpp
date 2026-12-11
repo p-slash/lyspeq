@@ -374,20 +374,11 @@ void Qu3DEstimator::estimateTotalBiasDirect() {
     LOG::LOGGER.STD("Estimating total bias directly.\n");
     Progress prog_tracker(max_monte_carlos, 10);
     for (; nmc <= max_monte_carlos; ++nmc) {
-        /* Generate z = +-1 per forest. */
-        if (nmc % 2 == 1) {
-            #pragma omp parallel for
-            for (auto &qso : quasars) {
-                rngs[myomp::getThreadNum()].fillVectorOnes(qso->sc_eta, qso->N);
-                std::copy_n(qso->sc_eta, qso->N, qso->in);
-            }
-        } else {
-            /* Antithetic variates */
-            #pragma omp parallel for
-            for (auto &qso : quasars)
-                for (int i = 0; i < qso->N; ++i)
-                    qso->in[i] = -1.0 * qso->sc_eta[i];
-        }
+        /* Generate z = +-1 per forest. No antithetic pairs: the estimate
+           is even in z, so -z would repeat the same sample. */
+        #pragma omp parallel for
+        for (auto &qso : quasars)
+            rngs[myomp::getThreadNum()].fillVectorOnes(qso->in, qso->N);
 
         /* (Right hand side) Save this on mesh_rnd */
         reverseInterpolateZ(mesh_rnd);
@@ -445,15 +436,9 @@ void Qu3DEstimator::estimateTotalBiasMc() {
     Progress prog_tracker(max_monte_carlos, 10);
     for (; nmc <= max_monte_carlos; ++nmc) {
         verbose = nmc == 1;
-        /* generate random Gaussian vector into truth */
-        if (nmc % 2 == 1) {
-            replaceDeltasWithGaussianField();
-        } else {
-            /* Antithetic variates */
-            #pragma omp parallel for
-            for (auto &qso : quasars)
-                cblas_dscal(qso->N, -1.0, qso->truth, 1);
-        }
+        /* generate random Gaussian vector into truth. No antithetic
+           pairs: y^T Q y is even in truth, so -truth repeats the sample. */
+        replaceDeltasWithGaussianField();
 
         verbose = false;
         /* calculate Cinv . n into y */
@@ -572,17 +557,11 @@ void Qu3DEstimator::estimateNoiseBiasMc() {
     int nmc = 1;
     bool converged = false;
     for (; nmc <= max_monte_carlos; ++nmc) {
-        /* generate random Gaussian vector into truth */
-        if (nmc % 2 == 1) {
-            #pragma omp parallel for
-            for (auto &qso : quasars)
-                rngs[myomp::getThreadNum()].fillVectorNormal(qso->truth, qso->N);
-        } else {
-            /* Antithetic variates */
-            #pragma omp parallel for
-            for (auto &qso : quasars)
-                cblas_dscal(qso->N, -1.0, qso->truth, 1);
-        }
+        /* generate random Gaussian vector into truth. No antithetic
+           pairs: y^T Q y is even in truth, so -truth repeats the sample. */
+        #pragma omp parallel for
+        for (auto &qso : quasars)
+            rngs[myomp::getThreadNum()].fillVectorNormal(qso->truth, qso->N);
 
         /* calculate Cinv . n into y */
         conjugateGradientDescent();
@@ -734,20 +713,11 @@ void Qu3DEstimator::estimateFisherDirect() {
     int nmc = 1;
     bool converged = false;
     for (; nmc <= max_monte_carlos; ++nmc) {
-        /* Generate z = +-1 per forest. */
-        if (nmc % 2 == 1) {
-            #pragma omp parallel for
-            for (auto &qso : quasars) {
-                rngs[myomp::getThreadNum()].fillVectorOnes(qso->sc_eta, qso->N);
-                std::copy_n(qso->sc_eta, qso->N, qso->in);
-            }
-        } else {
-            /* Antithetic variates */
-            #pragma omp parallel for
-            for (auto &qso : quasars)
-                for (int i = 0; i < qso->N; ++i)
-                    qso->in[i] = -1.0 * qso->sc_eta[i];
-        }
+        /* Generate z = +-1 per forest. No antithetic pairs: the estimate
+           is even in z, so -z would repeat the same sample. */
+        #pragma omp parallel for
+        for (auto &qso : quasars)
+            rngs[myomp::getThreadNum()].fillVectorOnes(qso->in, qso->N);
 
         /* (Right hand side) Save this on mesh_rnd */
         reverseInterpolateZ(mesh_rnd);
