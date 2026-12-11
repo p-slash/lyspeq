@@ -34,12 +34,12 @@ namespace yama {
     class YamamotoBianchiTerms {
     public:
         YamamotoBianchiTerms(int nell_max) {
-            terms_.resize(nell_max + 1);
-            for (int n = 0; n <= nell_max; ++n) {
+            terms_.resize(nell_max);
+            for (int n = 0; n < nell_max; ++n) {
                 terms_[n].powers = yama::getPowers(2 * n);
                 terms_[n].multinomialCoeffs = 
                     yama::getMultinomialCoeffs(terms_[n].powers);
-                for (int ell = 0; ell <= nell_max; ++ell)
+                for (int ell = 0; ell < nell_max; ++ell)
                     terms_[n].legendreCoeffs.push_back(
                         yama::legendreCoef(2 * ell, 2 * n));
             }
