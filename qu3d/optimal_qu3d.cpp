@@ -1755,10 +1755,20 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
        Re[w A_0(k) FFT[xhat^p f]*(k)] coeff khat^p, with no mu dependence
        (the Legendre coefficients are applied after binning). bin_k is a
        lambda, so each binning choice gets its own instantiation with the
-       binning call inlined instead of an indirect call per mode. */
+       binning call inlined instead of an indirect call per mode.
+
+       khat^p = kx^p0 ky^p1 kz^p2 (k^2)^-n with |p| = 2n: kx^p0 ky^p1 is
+       constant along a row, kz^p2 depends only on jz (tabulated once per
+       term), and (k^2)^-n needs no pow per mode. */
+    std::vector<double> kz_pow(mesh_kz_max);
     auto sweepTerm = [&](
             auto bin_k, const std::array<int, 3> &p, double coeff, double *lk
     ) {
+        const int n = (p[0] + p[1] + p[2]) / 2;
+        for (size_t jz = 0; jz < mesh_kz_max; ++jz)
+            kz_pow[jz] = coeff * fast_pow(jz * mesh.k_fund[2], p[2]);
+        const double *kzp = kz_pow.data();
+
         #pragma omp parallel for reduction(+:lk[:nk]) schedule(dynamic, 4)
         for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
             double kx, ky;
@@ -1769,7 +1779,8 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
             if (kperp >= KMAX_EDGE)
                 continue;
 
-            const double kperp2 = kperp * kperp;
+            const double kperp2 = kperp * kperp,
+                         kxy_pow = fast_pow(kx, p[0]) * fast_pow(ky, p[1]);
             const size_t jj = mesh.ngrid_kz * jxy;
 
             for (size_t jz = mesh_kz_min; jz < mesh_kz_max; ++jz) {
@@ -1777,17 +1788,22 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
                     continue;
 
                 const double kz = jz * mesh.k_fund[2],
-                             kt = sqrt(kz * kz + kperp2);
+                             kt2 = kz * kz + kperp2,
+                             kt = sqrt(kt2);
                 if (kt < bins::KBAND_EDGES[0])  continue;
                 if (kt >= KMAX_EDGE)  break;
 
-                const double ikt = 1.0 / kt,
-                             khat[3] = {kx * ikt, ky * ikt, kz * ikt};
+                // coeff khat^p
+                const double ikt2 = 1.0 / kt2;
+                double hat = kxy_pow * kzp[jz];
+                for (int m = 0; m < n; ++m)
+                    hat *= ikt2;
+
                 const auto &a = mesh.field_k[jj + jz],
                            &f = mesh_ya.field_k[jj + jz];
 
                 // Re[w A_0(k) FFT[xhat^p f]*(k)]
-                const double val = coeff * yama::getHatWeight(khat, p)
+                const double val = hat
                     * (a.real() * f.real() + a.imag() * f.imag());
                 bin_k(val, kt, lk);
             }
