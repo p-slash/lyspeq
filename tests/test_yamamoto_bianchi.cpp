@@ -49,6 +49,24 @@ int main() {
         if (maxerr > 1e-10)  ++nfail;
     }
 
+    const int NELL = 5;
+    auto yamamoto = yama::YamamotoBianchiTerms(NELL);
+    for (int n = 0; n < NELL; ++n) {
+        const auto &term = yamamoto.getTerms(n);
+        std::printf("n=%d (rank %d): %zu terms\n", n, 2 * n, term.powers.size());
+
+        std::printf("  Legendre coefs C(2*ell, %d):", 2 * n);
+        for (size_t ell = 0; ell < term.legendreCoeffs.size(); ++ell)
+            std::printf(" ell=%zu: %.6e;", ell, term.legendreCoeffs[ell]);
+        std::printf("\n");
+
+        for (size_t t = 0; t < term.powers.size(); ++t) {
+            const auto &p = term.powers[t];
+            std::printf("  powers=(%d, %d, %d) multinomial=%.0f\n",
+                        p[0], p[1], p[2], term.multinomialCoeffs[t]);
+        }
+    }
+
     if (nfail) std::printf("FAILED\n");
     else       std::printf("PASSED\n");
     return nfail != 0;
