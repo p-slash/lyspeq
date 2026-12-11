@@ -12,7 +12,7 @@ void Qu3DEstimator::multiplyNewtonSchulzY(int n, double s) {
         multiplyAsVector(0, s);
         ++NUMBER_SCHULZ_MULTIS;
 
-        #pragma omp parallel for schedule(dynamic, 4)
+        #pragma omp parallel for
         for (auto &qso : quasars) {
             for (int j = 0; j < qso->N; ++j)
                 qso->sc_eta[j] = 1.5 * qso->in[j] - 0.5 * qso->out[j];
@@ -45,7 +45,7 @@ void Qu3DEstimator::multiplyNewtonSchulzY(int n, double s) {
     multiplyNewtonSchulzY(n - 1, s);
 
     // Save it to cur_res. Make it input of Z_n-1
-    #pragma omp parallel for schedule(dynamic, 4)
+    #pragma omp parallel for
     for (size_t i = 0; i < quasars.size(); ++i) {
         auto &qso = quasars[i];
         std::copy_n(qso->out, qso->N, cur_res[i].get());
@@ -63,7 +63,7 @@ void Qu3DEstimator::multiplyNewtonSchulzY(int n, double s) {
         MAX_TEMP_ARRAYS_SCHULZ, CURR_NUM_TEMP_ARRAYS_SCHULZ);
 
     // Make it input of Y_n-1
-    #pragma omp parallel for schedule(dynamic, 4)
+    #pragma omp parallel for
     for (size_t i = 0; i < quasars.size(); ++i) {
         auto &qso = quasars[i];
         std::copy_n(qso->out, qso->N, temp[i].get());
@@ -75,7 +75,7 @@ void Qu3DEstimator::multiplyNewtonSchulzY(int n, double s) {
     temp.clear();
     --CURR_NUM_TEMP_ARRAYS_SCHULZ;
 
-    #pragma omp parallel for schedule(dynamic, 4)
+    #pragma omp parallel for
     for (size_t i = 0; i < quasars.size(); ++i) {
         auto &qso = quasars[i];
         qso->in = init_ins[i];
@@ -88,7 +88,7 @@ void Qu3DEstimator::multiplyNewtonSchulzY(int n, double s) {
 
 void Qu3DEstimator::multiplyNewtonSchulzZ(int n, double s) {
     if (n == 0) {
-        #pragma omp parallel for schedule(dynamic, 4)
+        #pragma omp parallel for
         for (auto &qso : quasars)
             std::copy_n(qso->in, qso->N, qso->out);
         return;
@@ -97,7 +97,7 @@ void Qu3DEstimator::multiplyNewtonSchulzZ(int n, double s) {
         multiplyAsVector(0, s);
         ++NUMBER_SCHULZ_MULTIS;
 
-        #pragma omp parallel for schedule(dynamic, 4)
+        #pragma omp parallel for
         for (auto &qso : quasars)
             for (int j = 0; j < qso->N; ++j)
                 qso->out[j] = 1.5 * qso->in[j] - 0.5 * qso->out[j];
@@ -122,7 +122,7 @@ void Qu3DEstimator::multiplyNewtonSchulzZ(int n, double s) {
     multiplyNewtonSchulzZ(n - 1, s);
 
     // Save it to cur_res. Make it input of Z_n-1
-    #pragma omp parallel for schedule(dynamic, 4)
+    #pragma omp parallel for
     for (size_t i = 0; i < quasars.size(); ++i) {
         auto &qso = quasars[i];
         std::copy_n(qso->out, qso->N, cur_res[i].get());
@@ -140,7 +140,7 @@ void Qu3DEstimator::multiplyNewtonSchulzZ(int n, double s) {
         MAX_TEMP_ARRAYS_SCHULZ, CURR_NUM_TEMP_ARRAYS_SCHULZ);
 
     // Make it input of Y_n-1
-    #pragma omp parallel for schedule(dynamic, 4)
+    #pragma omp parallel for
     for (size_t i = 0; i < quasars.size(); ++i) {
         auto &qso = quasars[i];
         std::copy_n(qso->out, qso->N, temp[i].get());
@@ -152,7 +152,7 @@ void Qu3DEstimator::multiplyNewtonSchulzZ(int n, double s) {
     temp.clear();
     --CURR_NUM_TEMP_ARRAYS_SCHULZ;
 
-    #pragma omp parallel for schedule(dynamic, 4)
+    #pragma omp parallel for
     for (size_t i = 0; i < quasars.size(); ++i) {
         auto &qso = quasars[i];
         qso->in = init_ins[i];
@@ -174,7 +174,7 @@ void Qu3DEstimator::multiplyCovSmallSqrtNewtonSchulz(int order) {
     //     MAX_TEMP_ARRAYS_SCHULZ, NUMBER_SCHULZ_MULTIS);
 
     double s = sqrt(max_eval);
-    #pragma omp parallel for schedule(dynamic, 4)
+    #pragma omp parallel for
     for (auto &qso : quasars)
         for (int i = 0; i < qso->N; ++i)
             qso->truth[i] = qso->out[i] * s;

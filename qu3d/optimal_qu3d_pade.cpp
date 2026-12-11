@@ -63,14 +63,14 @@ void Qu3DEstimator::multiplyCovSmallSqrtPade() {
         print_alphas_xi(alphas.get(), xi.get(), pade_order);
     }
 
-    #pragma omp parallel for schedule(dynamic, 4)
+    #pragma omp parallel for
     for (auto &qso : quasars)
         std::fill_n(qso->sc_eta, qso->N, 0);
 
     for (int i = 0; i < pade_order; ++i) {
         conjugateGradientIpH(alphas[i], shrink_factor_for_sqrt);
 
-        #pragma omp parallel for schedule(dynamic, 4)
+        #pragma omp parallel for
         for (auto &qso : quasars)
             cblas_daxpy(qso->N, xi[i], qso->in, 1, qso->sc_eta, 1);
     }

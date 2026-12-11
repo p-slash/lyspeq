@@ -1383,7 +1383,7 @@ void Qu3DEstimator::preconditionerSolution() {
         timings["Marg"].second += mytime::timer.getTime() - dt;
     }
     else {
-        #pragma omp parallel for schedule(dynamic, 8)
+        #pragma omp parallel for schedule(dynamic, 4)
         for (auto &qso : quasars) {
             qso->multInvCov<BDScale::Total>(p3d_model.get(), qso->truth, qso->in);
             qso->multIsigInVector();
@@ -1451,14 +1451,14 @@ void Qu3DEstimator::conjugateGradientDescent() {
     }
     else {
         /* Initial guess */
-        #pragma omp parallel for schedule(dynamic, 8)
+        #pragma omp parallel for schedule(dynamic, 4)
         for (auto &qso : quasars)
             preconditioner(qso, qso->truth, qso->in);
     }
 
     multiplyCovVector();
 
-    #pragma omp parallel for reduction(+:init_residual_norm, old_residual_prec, truth_norm)
+    #pragma omp parallel for schedule(dynamic, 4) reduction(+:init_residual_norm, old_residual_prec, truth_norm)
     for (auto &qso : quasars) {
         for (int i = 0; i < qso->N; ++i)
             qso->residual[i] = qso->truth[i] - qso->out[i];
@@ -1503,7 +1503,7 @@ void Qu3DEstimator::conjugateGradientDescent() {
 
         double new_residual_prec = 0;
         // Calculate InvCov . residual into out
-        #pragma omp parallel for reduction(+:new_residual_prec)
+        #pragma omp parallel for schedule(dynamic, 4) reduction(+:new_residual_prec)
         for (auto &qso : quasars) {
             // set z (out) = InvCov . residual
             preconditioner(qso, qso->residual.get(), qso->out);
@@ -1627,7 +1627,7 @@ void Qu3DEstimator::multDerivMatrixVec(int i) {
             qso->subtractDerivBDFromTruthIsig(mesh, deriv_bd_table, i);
     }
     else {
-        #pragma omp parallel for schedule(dynamic, 4)
+        #pragma omp parallel for
         for (auto &qso : quasars)
             qso->interpMesh2TruthIsig(mesh);
     }
@@ -1838,7 +1838,7 @@ void Qu3DEstimator::multiplyDerivVectors(
     double dt = mytime::timer.getTime();
 
     // Evolve with Z
-    #pragma omp parallel for schedule(dynamic, 4)
+    #pragma omp parallel for
     for (auto &qso : quasars) {
         #pragma omp simd
         for (int i = 0; i < qso->N; ++i)

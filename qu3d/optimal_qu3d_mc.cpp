@@ -6,7 +6,7 @@ void Qu3DEstimator::multiplyAsVector(double m, double s) {
     */
     double dt = mytime::timer.getTime();
 
-    #pragma omp parallel for schedule(dynamic, 4)
+    #pragma omp parallel for
     for (auto &qso : quasars) {
         qso->setInIsigNoMarg();
         std::fill_n(qso->out, qso->N, 0);
@@ -20,7 +20,7 @@ void Qu3DEstimator::multiplyAsVector(double m, double s) {
     // (B)
 
     double mp = m + mixture_factor_for_as / s;
-    #pragma omp parallel for schedule(dynamic, 4)
+    #pragma omp parallel for
     for (auto &qso : quasars) {
         for (int i = 0; i < qso->N; ++i) {
             qso->out[i] *= qso->isig[i] * qso->growth[i] / s;
@@ -69,7 +69,7 @@ double Qu3DEstimator::estimateMaxEvalAs(double m, bool return_geometric_mean) {
 double Qu3DEstimator::findMaxDiagonalAs() {
     double max_diag = 0, varlss_S = p3d_model->getVar1dS();
 
-    #pragma omp parallel for reduction(max:max_diag) schedule(dynamic, 4)
+    #pragma omp parallel for reduction(max:max_diag)
     for (const auto &qso : quasars) {
         for (int i = 0; i < qso->N; ++i) {
             double isigG = qso->isig[i] * qso->growth[i];
@@ -152,7 +152,7 @@ void Qu3DEstimator::conjugateGradientIpH(double m, double s) {
         old_residual_prec = new_residual_prec;
 
         // New direction using preconditioned z = Precon . residual
-        #pragma omp parallel for schedule(dynamic, 4)
+        #pragma omp parallel for
         for (auto &qso : quasars) {
             #pragma omp simd
             for (int i = 0; i < qso->N; ++i)
@@ -203,7 +203,7 @@ void Qu3DEstimator::multiplyCovSmallSqrt() {
     multiplyIpHVector(0.0);
 
     // (3) add *out to *truth (which is 0.25 A_BD^1/2 *truth(init))
-    #pragma omp parallel for schedule(dynamic, 4)
+    #pragma omp parallel for
     for (auto &qso : quasars)
         for (int i = 0; i < qso->N; ++i)
             qso->truth[i] += qso->out[i];
@@ -238,7 +238,7 @@ void Qu3DEstimator::replaceDeltasWithGaussianField() {
             LOG::LOGGER.STD("Mixture factor of As is %.1e. ",
                             mixture_factor_for_as);
 
-        #pragma omp parallel for schedule(dynamic, 4)
+        #pragma omp parallel for
         for (auto &qso : quasars)
             rngs[myomp::getThreadNum()].fillVectorNormal(qso->truth, qso->N);
 
@@ -247,7 +247,7 @@ void Qu3DEstimator::replaceDeltasWithGaussianField() {
 
         // Add I
         if (pp_enabled && (mixture_factor_for_as != 1.0)) {
-            #pragma omp parallel for schedule(dynamic, 4)
+            #pragma omp parallel for
             for (auto &qso : quasars) {
                 rngs[myomp::getThreadNum()].fillVectorNormal(qso->in, qso->N);
                 cblas_daxpy(qso->N, 1.0 - mixture_factor_for_as, qso->in, 1,
@@ -258,7 +258,7 @@ void Qu3DEstimator::replaceDeltasWithGaussianField() {
         mesh.fillRndNormal(rngs);
         // _measure_print_power(mesh);
         mesh.convolveSqrtPk(p3d_model->interp2d_pL, predeconvolve_cic_window);
-        #pragma omp parallel for schedule(dynamic, 4)
+        #pragma omp parallel for
         for (auto &qso : quasars)
             qso->interpAddMesh2TruthIsig(mesh);
     }
@@ -506,7 +506,7 @@ void Qu3DEstimator::testCovSqrt() {
     for (int i = 1; i <= max_monte_carlos; ++i) {
         yTy = 0;  xTHx = 0;  xTx = 0;
 
-        #pragma omp parallel for schedule(dynamic, 4) reduction(+:xTx)
+        #pragma omp parallel for reduction(+:xTx)
         for (auto &qso : quasars) {
             rngs[myomp::getThreadNum()].fillVectorNormal(qso->truth, qso->N);
             std::copy_n(qso->truth, qso->N, qso->in);
