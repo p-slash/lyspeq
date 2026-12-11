@@ -94,12 +94,20 @@ public:
         p_x2k = nullptr;  p_k2x = nullptr;
     }
 
-    void zero_field_k() { std::fill_n(field_k.get(), size_complex, 0); }
+    void zero_field_k() {
+        #pragma omp parallel for
+        for (size_t i = 0; i < size_complex; ++i)
+            field_k[i] = 0;
+        // std::fill_n(field_k.get(), size_complex, 0);
+    }
     void zero_field_x() {
         if (_inplace)
             zero_field_k();
-        else
-            std::fill_n(field_x, size_real, 0);
+        else {
+            #pragma omp parallel for
+            for (size_t i = 0; i < size_real; ++i)
+                field_x[i] = 0;
+        }
     }
 
     void fillRndNormal(std::vector<MyRNG> &rngs_) {
