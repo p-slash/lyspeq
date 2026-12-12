@@ -1717,6 +1717,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
             ptr[i] = p3d_model->getSpectroWindow2(i * mesh.k_fund[2]);
         return ptr;
     }();
+    static auto kz_power = std::make_unique<double[]>(mesh_kz_max);
 
     /* A_0(k) */
     reverseInterpolate(mesh);
