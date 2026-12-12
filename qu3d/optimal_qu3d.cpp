@@ -1768,11 +1768,12 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
 
         for (int t = 0; t < nterms; ++t) {
             const auto &p = terms.powers[t];
+            const double coeff = terms.multinomialCoeffs[t];
 
             // Cache kz^p[2] for this term: it is independent of kx, ky
-            #pragma omp parallel for
+            // #pragma omp parallel for; Not needed said Claude
             for (size_t jz = 0; jz < mesh_kz_max; ++jz)
-                kz_power[jz] = fast_pow(jz * mesh.k_fund[2], p[2]);
+                kz_power[jz] = coeff * fast_pow(jz * mesh.k_fund[2], p[2]);
 
             // FFT[xhat^p f]
             if (n1 > 0) {
@@ -1813,8 +1814,6 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
                     bins::kBinningFunction(val, kt, lk_ptr);
                 }
             }
-            const double coeff = terms.multinomialCoeffs[t];
-            cblas_dscal(nk, coeff, lk_ptr, 1);
         }
 
         // L_{2ell, 2n} = 0 for ell < n
