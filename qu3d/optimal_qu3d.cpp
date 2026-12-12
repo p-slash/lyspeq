@@ -1723,6 +1723,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
             ptr[i] = p3d_model->getSpectroWindow2(i * mesh.k_fund[2]);
         return ptr;
     }();
+    static auto kz_power = std::make_unique<double[]>(mesh_kz_max);
 
     /* A_0(k) */
     reverseInterpolate(mesh);
@@ -1759,6 +1760,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
 
     std::vector<double> lout_k(nk);
     for (int n1 = 0; n1 < bins::NUMBER_OF_MULTIPOLES; ++n1) {
+        const int p_sum = 2 * n1;  // p[0] + p[1] + p[2]
         const yama::Terms &terms = yamamoto->getTerms(n1);
         const int nterms = terms.powers.size();
         std::fill(lout_k.begin(), lout_k.end(), 0);
@@ -1766,7 +1768,11 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
 
         for (int t = 0; t < nterms; ++t) {
             const auto &p = terms.powers[t];
-            const double coeff = terms.multinomialCoeffs[t];
+
+            // Cache kz^p[2] for this term: it is independent of kx, ky
+            #pragma omp parallel for
+            for (size_t jz = 0; jz < mesh_kz_max; ++jz)
+                kz_power[jz] = fast_pow(jz * mesh.k_fund[2], p[2]);
 
             // FFT[xhat^p f]
             if (n1 > 0) {
@@ -1786,6 +1792,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
 
                 const double kperp2 = kperp * kperp;
                 const size_t jj = mesh.ngrid_kz * jxy;
+                double kxy_pow = fast_pow(kx, p[0]) * fast_pow(ky, p[1]);
 
                 for (size_t jz = mesh_kz_min; jz < mesh_kz_max; ++jz) {
                     if ((jz == 0) && (jxy == 0))
@@ -1796,17 +1803,18 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
                     if (kt < bins::KBAND_EDGES[0])  continue;
                     if (kt >= KMAX_EDGE)  break;
 
-                    const double ikt = 1.0 / kt,
-                                 khat[3] = {kx * ikt, ky * ikt, kz * ikt};
+                    double hat = kxy_pow * kz_power[jz] / fast_pow(kt, p_sum);
                     const auto &a = mesh.field_k[jj + jz],
                                &f = mesh_ya.field_k[jj + jz];
 
                     // Re[w A_0(k) FFT[xhat^p f]*(k)]
-                    const double val = coeff * yama::getHatWeight(khat, p)
-                        * (a.real() * f.real() + a.imag() * f.imag());
+                    const double
+                        val = hat * (a.real() * f.real() + a.imag() * f.imag());
                     bins::kBinningFunction(val, kt, lk_ptr);
                 }
             }
+            const double coeff = terms.multinomialCoeffs[t];
+            cblas_dscal(nk, coeff, lk_ptr, 1);
         }
 
         // L_{2ell, 2n} = 0 for ell < n
