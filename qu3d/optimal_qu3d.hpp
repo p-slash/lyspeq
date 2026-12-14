@@ -229,8 +229,7 @@ public:
 
     /* Reverse interopates qso->in times G^1/2(z) onto the mesh */
     void reverseInterpolateZ(RealField3D &m);
-    /* Reverse interpolates qso->in times x^alpha (Yamamoto moment a) */
-    void reverseInterpolateLosYamamoto(RealField3D &m, const std::array<int, 3> &powers);
+
     /* Returns -1 for zero-curvature check */
     double updateY(double residual_norm2, bool check_curvature=false);
     /* Uses qso->y.get() as input to updateYMatrixVectorFunction. 

@@ -138,27 +138,6 @@ void Qu3DEstimator::reverseInterpolateZ(RealField3D &m) {
 }
 
 
-void Qu3DEstimator::reverseInterpolateLosYamamoto(
-        RealField3D &m, const std::array<int, 3> &powers
-) {
-    /* Every pixel of a quasar shares its line of sight, which is the
-       quasar's unit vector (observer at the origin before the mesh shift). */
-    double dt = mytime::timer.getTime();
-    m.zero_field_x();
-
-    #pragma omp parallel for num_threads(RINTERP_NTHREADS)
-    for (const auto &qso : quasars) {
-        const double w = yama::getHatWeight(qso->vec.r, powers);
-        for (int i = 0; i < qso->N; ++i)
-            m.reverseInterpolate(qso->r.get() + 3 * i, w * qso->in[i]);
-    }
-
-    dt = mytime::timer.getTime() - dt;
-    ++timings["rInterp"].first;
-    timings["rInterp"].second += dt;
-}
-
-
 void Qu3DEstimator::multMeshCompYamamoto() {
     double t1 = mytime::timer.getTime(), t2 = 0;
 
@@ -346,7 +325,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
         double *lk_ptr = lout_k.data();
 
         for (int t = 0; t < nterms; ++t) {
-            const auto &p = terms.powers[t];
+            const std::array<int, 3> &p = terms.powers[t];
             const double coeff = terms.multinomialCoeffs[t];
 
             // Cache kz^p[2] for this term: it is independent of kx, ky
@@ -354,10 +333,19 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
             for (size_t jz = 0; jz < mesh_kz_max; ++jz)
                 kz_power[jz] = coeff * fast_pow(jz * mesh.k_fund[2], p[2]);
 
-            // FFT[xhat^p f]
             if (n1 > 0) {
-                reverseInterpolateLosYamamoto(mesh_ya, p);
-                mesh_ya.rawFftX2K();
+                /* Reverse interpolates qso->in times x^alpha (Yamamoto moment a) */
+                _reverseInterpolate(
+                    mesh_ya, quasars,
+                    [&p](const CosmicQuasar *qso) {
+                        const double w = yama::getHatWeight(qso->vec.r, p);
+                        double *vec = CosmicQuasar::getCovInOmp();
+                        for (int i = 0; i < qso->N; ++i)
+                            vec[i] = w * qso->in[i];
+                        return vec;
+                    }
+                );
+                mesh_ya.rawFftX2K();    // FFT[xhat^p f]
             }
 
             #pragma omp parallel for reduction(+:lk_ptr[:nk]) schedule(dynamic, 4)

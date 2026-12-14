@@ -830,6 +830,10 @@ public:
             *it = std::make_unique<double[]>(size);
     }
 
+    static double *getCovInOmp() {
+        return GL_CCOV[myomp::getThreadNum()].get();
+    }
+
 private:
     inline static std::vector<std::unique_ptr<double[]>> GL_CCOV, GL_RMAT;
 };
