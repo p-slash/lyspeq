@@ -1,5 +1,3 @@
-
-
 void Qu3DEstimator::_setupMesh(double radius, double minboxlength) {
     double t1 = mytime::timer.getTime(), t2 = 0, extra_l = 0;
 
@@ -103,6 +101,7 @@ void Qu3DEstimator::_setupMesh(double radius, double minboxlength) {
     LOG::LOGGER.STD("Mesh construct took %.2f m.\n", t2 - t1);
 }
 
+
 void Qu3DEstimator::reverseInterpolate(RealField3D &m) {
     double dt = mytime::timer.getTime();
     m.zero_field_x();
@@ -170,6 +169,41 @@ void Qu3DEstimator::reverseInterpolateLosYamamoto(
     dt = mytime::timer.getTime() - dt;
     ++timings["rInterp"].first;
     timings["rInterp"].second += dt;
+}
+
+
+void Qu3DEstimator::multMeshCompYamamoto() {
+    double t1 = mytime::timer.getTime(), t2 = 0;
+
+    for (int n1 = 0; n1 < bins::NUMBER_OF_MULTIPOLES; ++n1) {
+        const int p_sum = 2 * n1;  // p[0] + p[1] + p[2]
+        const yama::Terms &terms = yamamoto->getTerms(n1);
+        const int nterms = terms.powers.size();
+
+         for (int t = 0; t < nterms; ++t) {
+            const auto &p = terms.powers[t];
+            const double coeff = terms.multinomialCoeffs[t];
+            // FFT[xhat^p f]
+            reverseInterpolateLosYamamoto(#MESH, p);
+            // reverseInterpolateIsig(mesh);
+            #MESH.convolvePell(p3d_model->interp1d_pL_ell[n1],
+                               predeconvolve_cic_window);
+            //  mesh.convolvePk(p3d_model->interp2d_pL, predeconvolve_cic_window);
+
+            double dt = mytime::timer.getTime();
+            // Interpolate and Weight by isig
+            #pragma omp parallel for
+            for (auto &qso : quasars)
+                qso->interpMesh2Out(mesh);
+
+            t2 = mytime::timer.getTime();
+            ++timings["interp"].first;
+            timings["interp"].second += t2 - dt;
+         }
+    }
+
+    if (verbose)
+        LOG::LOGGER.STD("    multMeshCompYamamoto took %.2f s.\n", 60.0 * (t2 - t1));
 }
 
 
