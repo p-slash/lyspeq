@@ -101,15 +101,18 @@ void Qu3DEstimator::_setupMesh(double radius, double minboxlength) {
     LOG::LOGGER.STD("Mesh construct took %.2f m.\n", t2 - t1);
 }
 
-
-void Qu3DEstimator::reverseInterpolate(RealField3D &m) {
+void _reverseInterpolate(
+        RealField3D &m, const std::vector<std::unique_ptr<CosmicQuasar>> &quasars,
+        std::function<const double*(const CosmicQuasar*)> func
+) {
     double dt = mytime::timer.getTime();
     m.zero_field_x();
 
     #pragma omp parallel for num_threads(RINTERP_NTHREADS)
     for (const auto &qso : quasars) {
+        const double *vec = func(qso.get());
         for (int i = 0; i < qso->N; ++i)
-            m.reverseInterpolate(qso->r.get() + 3 * i, qso->in[i]);
+            m.reverseInterpolate(qso->r.get() + 3 * i, vec[i]);
     }
 
     dt = mytime::timer.getTime() - dt;
@@ -127,22 +130,6 @@ void Qu3DEstimator::reverseInterpolateZ(RealField3D &m) {
         for (int i = 0; i < qso->N; ++i)
             m.reverseInterpolate(
                 qso->r.get() + 3 * i, qso->in[i] * qso->growth[i]);
-    }
-
-    dt = mytime::timer.getTime() - dt;
-    ++timings["rInterp"].first;
-    timings["rInterp"].second += dt;
-}
-
-
-void Qu3DEstimator::reverseInterpolateIsig(RealField3D &m) {
-    double dt = mytime::timer.getTime();
-    m.zero_field_x();
-
-    #pragma omp parallel for num_threads(RINTERP_NTHREADS)
-    for (const auto &qso : quasars) {
-        for (int i = 0; i < qso->N; ++i)
-            m.reverseInterpolate(qso->r.get() + 3 * i, qso->in_isig[i]);
     }
 
     dt = mytime::timer.getTime() - dt;
@@ -184,10 +171,10 @@ void Qu3DEstimator::multMeshCompYamamoto() {
             const auto &p = terms.powers[t];
             const double coeff = terms.multinomialCoeffs[t];
             // FFT[xhat^p f]
-            reverseInterpolateLosYamamoto(#MESH, p);
+            // reverseInterpolateLosYamamoto(#MESH, p);
             // reverseInterpolateIsig(mesh);
-            #MESH.convolvePell(p3d_model->interp1d_pL_ell[n1],
-                               predeconvolve_cic_window);
+            // #MESH.convolvePell(p3d_model->interp1d_pL_ell[n1],
+            //                    predeconvolve_cic_window);
             //  mesh.convolvePk(p3d_model->interp2d_pL, predeconvolve_cic_window);
 
             double dt = mytime::timer.getTime();
@@ -210,7 +197,7 @@ void Qu3DEstimator::multMeshCompYamamoto() {
 void Qu3DEstimator::multMeshComp() {
     double t1 = mytime::timer.getTime(), t2 = 0;
 
-    reverseInterpolateIsig(mesh);
+    _reverseInterpolate(mesh, quasars, [](const CosmicQuasar *q) {return q->in_isig;});
     mesh.convolvePk(p3d_model->interp2d_pL, predeconvolve_cic_window);
 
     double dt = mytime::timer.getTime();
@@ -246,7 +233,7 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
     }();
 
     /* save C^-1 . v (in) into mesh  & FFT */
-    reverseInterpolate(mesh);
+    _reverseInterpolate(mesh, quasars, [](const CosmicQuasar *q) {return q->in;});
     mesh.rawFftX2K();
 
     std::function<double(size_t, size_t)> my_norm = RealField3D::getNormFunc(
@@ -318,7 +305,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
     static auto kz_power = std::make_unique<double[]>(mesh_kz_max);
 
     /* A_0(k) */
-    reverseInterpolate(mesh);
+    _reverseInterpolate(mesh, quasars, [](const CosmicQuasar *q) {return q->in;});
     mesh.rawFftX2K();
 
     const double rl2 = bins::USE_PP_DERIVATIVES
