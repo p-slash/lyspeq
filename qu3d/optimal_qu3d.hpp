@@ -227,9 +227,6 @@ public:
     void multiplyDerivVectorsMeshYamamoto(double *lout);
     void subtractDerivBD(double *mesh_estimate);
 
-    /* Reverse interopates qso->in times G^1/2(z) onto the mesh */
-    void reverseInterpolateZ(RealField3D &m);
-
     /* Returns -1 for zero-curvature check */
     double updateY(double residual_norm2, bool check_curvature=false);
     /* Uses qso->y.get() as input to updateYMatrixVectorFunction. 

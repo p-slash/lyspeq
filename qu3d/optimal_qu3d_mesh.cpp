@@ -121,23 +121,6 @@ void _reverseInterpolate(
 }
 
 
-void Qu3DEstimator::reverseInterpolateZ(RealField3D &m) {
-    double dt = mytime::timer.getTime();
-    m.zero_field_x();
-
-    #pragma omp parallel for num_threads(RINTERP_NTHREADS)
-    for (const auto &qso : quasars) {
-        for (int i = 0; i < qso->N; ++i)
-            m.reverseInterpolate(
-                qso->r.get() + 3 * i, qso->in[i] * qso->growth[i]);
-    }
-
-    dt = mytime::timer.getTime() - dt;
-    ++timings["rInterp"].first;
-    timings["rInterp"].second += dt;
-}
-
-
 void Qu3DEstimator::multMeshCompYamamoto() {
     double t1 = mytime::timer.getTime(), t2 = 0;
 

@@ -381,7 +381,15 @@ void Qu3DEstimator::estimateTotalBiasDirect() {
             rngs[myomp::getThreadNum()].fillVectorOnes(qso->in, qso->N);
 
         /* (Right hand side) Save this on mesh_rnd */
-        reverseInterpolateZ(mesh_rnd);
+        _reverseInterpolate(
+            mesh_rnd, quasars,
+            [](const CosmicQuasar *qso) {
+                double *vec = CosmicQuasar::getCovInOmp();
+                for (int i = 0; i < qso->N; ++i)
+                    vec[i] = qso->in[i] * qso->growth[i];
+                return vec;
+            }
+        );
         mesh_rnd.rawFftX2K();
         // No need to sharpen for forward and reverse interpolation windows
         // here. They are applied in multiplyDerivVectors.
@@ -720,7 +728,15 @@ void Qu3DEstimator::estimateFisherDirect() {
             rngs[myomp::getThreadNum()].fillVectorOnes(qso->in, qso->N);
 
         /* (Right hand side) Save this on mesh_rnd */
-        reverseInterpolateZ(mesh_rnd);
+        _reverseInterpolate(
+            mesh_rnd, quasars,
+            [](const CosmicQuasar *qso) {
+                double *vec = CosmicQuasar::getCovInOmp();
+                for (int i = 0; i < qso->N; ++i)
+                    vec[i] = qso->in[i] * qso->growth[i];
+                return vec;
+            }
+        );
         mesh_rnd.rawFftX2K();
         // Handle forward and reverse interpolation windows here
         // Note mesh_rnd.iasgn_window_z2 is update in the beginning of this
@@ -741,7 +757,15 @@ void Qu3DEstimator::estimateFisherDirect() {
         /* calculate C^-1 . z into *in */
         preconditionerSolution();
 
-        reverseInterpolateZ(mesh_fh);
+        _reverseInterpolate(
+            mesh_fh, quasars,
+            [](const CosmicQuasar *qso) {
+                double *vec = CosmicQuasar::getCovInOmp();
+                for (int i = 0; i < qso->N; ++i)
+                    vec[i] = qso->in[i] * qso->growth[i];
+                return vec;
+            }
+        );
         mesh_fh.rawFftX2K();
 
         for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i) {

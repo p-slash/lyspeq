@@ -1648,7 +1648,6 @@ void Qu3DEstimator::write() {
     LOG::LOGGER.STD("Fisher matrix saved as %s.\n", fname.c_str());
 }
 
-
-#include "qu3d/optimal_qu3d_mc.cpp"
 #include "qu3d/optimal_qu3d_mesh.cpp"
+#include "qu3d/optimal_qu3d_mc.cpp"
 #include "qu3d/optimal_qu3d_extra.cpp"
