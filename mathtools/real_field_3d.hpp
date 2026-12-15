@@ -164,6 +164,13 @@ public:
         }
         fftw_execute(p_k2x);
     }
+    template<class T1>
+    void convolvePell(
+            const DiscreteLogInterpolation1D<T1> &Pell,
+            bool predeconvolve=false
+    ) {
+        throw std::runtime_error("convolvePell not implemented yet.");
+    }
 
     template<class T1, class T2>
     void convolveSqrtPk(

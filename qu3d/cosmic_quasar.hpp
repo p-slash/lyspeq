@@ -470,6 +470,10 @@ public:
         for (int i = 0; i < N; ++i)
             out[i] = mesh.forwardInterpolate(r.get() + 3 * i);
     }
+    void accMesh2Out(const RealField3D &mesh) {
+        for (int i = 0; i < N; ++i)
+            out[i] += mesh.forwardInterpolate(r.get() + 3 * i);
+    }
 
     void interpMesh2TruthIsig(const RealField3D &mesh) {
         for (int i = 0; i < N; ++i)

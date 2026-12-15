@@ -123,6 +123,12 @@ void _reverseInterpolate(
 
 void Qu3DEstimator::multMeshCompYamamoto() {
     double t1 = mytime::timer.getTime(), t2 = 0;
+    #pragma omp parallel for
+    for (auto &qso : quasars)
+        std::fill_n(qso->out, qso->N, 0.0);
+    
+    // ell = 0
+    _reverseInterpolate(mesh, quasars, [](const CosmicQuasar *q) {return q->in_isig;});
 
     for (int n1 = 0; n1 < bins::NUMBER_OF_MULTIPOLES; ++n1) {
         const int p_sum = 2 * n1;  // p[0] + p[1] + p[2]
@@ -133,8 +139,18 @@ void Qu3DEstimator::multMeshCompYamamoto() {
             const auto &p = terms.powers[t];
             const double coeff = terms.multinomialCoeffs[t];
             // FFT[xhat^p f]
-            // reverseInterpolateLosYamamoto(#MESH, p);
-            // reverseInterpolateIsig(mesh);
+            if (n1 > 0) {
+                _reverseInterpolate(
+                    mesh_ya, quasars,
+                    [&p](const CosmicQuasar *qso) {
+                        const double w = yama::getHatWeight(qso->vec.r, p);
+                        double *vec = CosmicQuasar::getCovInOmp();
+                        for (int i = 0; i < qso->N; ++i)
+                            vec[i] = w * qso->in_isig[i];
+                        return vec;
+                    }
+                );
+            }
             // #MESH.convolvePell(p3d_model->interp1d_pL_ell[n1],
             //                    predeconvolve_cic_window);
             //  mesh.convolvePk(p3d_model->interp2d_pL, predeconvolve_cic_window);
@@ -143,7 +159,7 @@ void Qu3DEstimator::multMeshCompYamamoto() {
             // Interpolate and Weight by isig
             #pragma omp parallel for
             for (auto &qso : quasars)
-                qso->interpMesh2Out(mesh);
+                qso->accMesh2Out(mesh);
 
             t2 = mytime::timer.getTime();
             ++timings["interp"].first;
