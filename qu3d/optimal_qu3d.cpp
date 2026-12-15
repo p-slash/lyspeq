@@ -1374,15 +1374,7 @@ void Qu3DEstimator::multDerivMatrixVec(int i) {
     int imu = i / bins::NUMBER_OF_K_BANDS, ik = i % bins::NUMBER_OF_K_BANDS;
     double kmin, kmax;
     bins::getKBinMinMax(ik, kmin, kmax);
-
-    std::function<double(double)> legendre_w;
-    switch (imu) {
-    case 0: legendre_w = legendre0; break;
-    case 1: legendre_w = legendre2; break;
-    case 2: legendre_w = legendre4; break;
-    case 3: legendre_w = legendre6; break;
-    default: legendre_w = std::bind(legendre, 2 * imu, std::placeholders::_1);
-    }
+    LegFunc legendre_w = getLegendreFunc(2 * imu);
 
     #pragma omp parallel for schedule(dynamic, 4)
     for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
