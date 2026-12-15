@@ -130,16 +130,16 @@ void Qu3DEstimator::multMeshCompYamamoto() {
     // ell = 0
     _reverseInterpolate(mesh, quasars, [](const CosmicQuasar *q) {return q->in_isig;});
 
-    for (int n1 = 0; n1 < bins::NUMBER_OF_MULTIPOLES; ++n1) {
-        const int p_sum = 2 * n1;  // p[0] + p[1] + p[2]
-        const yama::Terms &terms = yamamoto->getTerms(n1);
+    for (int hell = 0; hell < bins::NUMBER_OF_MULTIPOLES; ++hell) {
+        const int p_sum = 2 * hell;  // p[0] + p[1] + p[2]
+        const yama::Terms &terms = yamamoto->getTerms(hell);
         const int nterms = terms.powers.size();
 
          for (int t = 0; t < nterms; ++t) {
             const auto &p = terms.powers[t];
             const double coeff = terms.multinomialCoeffs[t];
             // FFT[xhat^p f]
-            if (n1 > 0) {
+            if (hell > 0) {
                 _reverseInterpolate(
                     mesh_ya, quasars,
                     [&p](const CosmicQuasar *qso) {
@@ -151,9 +151,8 @@ void Qu3DEstimator::multMeshCompYamamoto() {
                     }
                 );
             }
-            // #MESH.convolvePell(p3d_model->interp1d_pL_ell[n1],
-            //                    predeconvolve_cic_window);
-            //  mesh.convolvePk(p3d_model->interp2d_pL, predeconvolve_cic_window);
+            mesh.convolvePell(p3d_model->interp1d_pL_ell[hell].get(),
+                              predeconvolve_cic_window);
 
             double dt = mytime::timer.getTime();
             // Interpolate and Weight by isig

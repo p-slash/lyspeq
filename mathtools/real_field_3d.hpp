@@ -164,12 +164,23 @@ public:
         }
         fftw_execute(p_k2x);
     }
-    template<class T1>
+
     void convolvePell(
-            const DiscreteLogInterpolation1D<T1> &Pell,
+            const DiscreteCubicInterpolation1D *Pell,
             bool predeconvolve=false
     ) {
-        throw std::runtime_error("convolvePell not implemented yet.");
+        fftw_execute(p_x2k);
+
+        if (predeconvolve)  sharpen2();
+
+        #pragma omp parallel for
+        for (size_t i = 0; i < size_complex; ++i) {
+            double kv[3];
+            getKFromIndex(i, kv);
+            double lnk = 0.5 * log(kv[0]*kv[0] + kv[1]*kv[1] + kv[2]*kv[2]);
+            field_k[i] *= invtotalvol * Pell->evaluate(lnk);
+        }
+        fftw_execute(p_k2x);
     }
 
     template<class T1, class T2>

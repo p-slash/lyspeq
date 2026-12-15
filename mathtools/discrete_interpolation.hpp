@@ -77,22 +77,6 @@ public:
     inline double getDx() const { return dx; }
 };
 
-template<class T1>
-class DiscreteLogInterpolation1D {
-    /* T1: 1D interpolator class DiscreteInterpolation1D or
-           DiscreteCubicInterpolation1D */
-    public:
-        std::unique_ptr<T1> interp;
-        double evaluate(double x) const {
-            if (x == 0)
-                return interp->get()[0];
-            return interp->evaluate(log(x));
-        }
-        void setInterp(double x1, double dx, int N, double *y) {
-            interp = std::make_unique<T1>(x1, dx, N, y);
-        }
-};
-
 // Stores a copy of z array
 // Assumes linearly spaced x, y
 // Linearly interpolates
