@@ -320,7 +320,7 @@ ArinyoP3DModel::ArinyoP3DModel(ConfigFile &config) {
 
 void ArinyoP3DModel::construct(bool use_yamamoto) {
     _construcP1D();
-    _cacheInterp2D();
+    _cacheInterp2D(use_yamamoto);
     _getCorrFunc2dS();
     _getCorrFunc1dL();
     _calcMultipoles();
@@ -339,7 +339,8 @@ double ArinyoP3DModel::getSpectroWindow2(double kz) const {
 }
 
 
-void ArinyoP3DModel::_cacheInterp2D() {
+
+void ArinyoP3DModel::_cacheInterp2D(bool use_yamamoto) {
     #error "ArinyoP3DModel::_cacheInterp2D needs to be reworked for interp1d_pL_ell"
     constexpr int N = 1024;
     const double dlnk = (LNKMAX - LNKMIN) / (N - 1);
@@ -368,7 +369,7 @@ void ArinyoP3DModel::_cacheInterp2D() {
 
     interp2d_pL.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, lnP_L.get(), N, N);
     interp2d_pT.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, lnP_T.get(), N, N);
-     /* Small-scale 2D */
+    /* Small-scale 2D */
     for (int i = 0; i < N * N; ++i) {
         //lnP_L[i] = log(std::clamp(exp(lnP_T[i]) - exp(lnP_L[i]), SAFE_ZERO));
         double x = lnP_L[i] - lnP_T[i];  // < 0;
@@ -388,23 +389,28 @@ void ArinyoP3DModel::_cacheInterp2D() {
         /* Large-scale 1D */
         lnP_L[i] = pperp + k_rL;
         lnP_L[i + N] = pz + k_rL;
-
-        /* Small-scale 1D */
-        k_rL = log(-std::expm1(k_rL) + SAFE_ZERO);
-        lnP_L[i + 2 * N] = pperp + k_rL;
-        lnP_L[i + 3 * N] = pz + k_rL;
-
         /* Total 1D */
-        lnP_L[i + 4 * N] = pperp;
-        lnP_L[i + 5 * N] = pz;
+        lnP_L[i + 2 * N] = pperp;
+        lnP_L[i + 3 * N] = pz;
     }
 
     interp2d_pL.setInterpX(LNKMIN, dlnk, N, lnP_L.get());
     interp2d_pL.setInterpY(LNKMIN, dlnk, N, lnP_L.get() + N);
-    interp2d_pS.setInterpX(LNKMIN, dlnk, N, lnP_L.get() + 2 * N);
-    interp2d_pS.setInterpY(LNKMIN, dlnk, N, lnP_L.get() + 3 * N);
-    interp2d_pT.setInterpX(LNKMIN, dlnk, N, lnP_L.get() + 4 * N);
-    interp2d_pT.setInterpY(LNKMIN, dlnk, N, lnP_L.get() + 5 * N);
+    interp2d_pT.setInterpX(LNKMIN, dlnk, N, lnP_L.get() + 2 * N);
+    interp2d_pT.setInterpY(LNKMIN, dlnk, N, lnP_L.get() + 3 * N);
+
+    /* Small-scale 1D */
+    for (int i = 0; i < N; ++i) {
+        //lnP_L[i] = log(std::clamp(exp(lnP_T[i]) - exp(lnP_L[i]), SAFE_ZERO));
+        double ptx = lnP_L[i + 2 * N], pty = lnP_L[i + 3 * N];
+        double plx = lnP_L[i], ply = lnP_L[i + N];
+        double x = plx - ptx;  // < 0;
+        lnP_L[i] = ptx + std::log(-std::expm1(x) + SAFE_ZERO);
+        x = ply - pty;  // < 0;
+        lnP_L[i + N] = pty + std::log(-std::expm1(x) + SAFE_ZERO);
+    }
+    interp2d_pS.setInterpX(LNKMIN, dlnk, N, lnP_L.get());
+    interp2d_pS.setInterpY(LNKMIN, dlnk, N, lnP_L.get() + N);
 }
 
 
@@ -476,17 +482,11 @@ void ArinyoP3DModel::_getCorrFunc2dS() {
     const double *kperparr = hankel.getKperp(), *kzarr = hankel.getKz();
 
     #pragma omp parallel for
-    for (int iperp = 0; iperp < Nhankel; ++iperp) {
-        double kperp2 = kperparr[iperp] * kperparr[iperp];
-
-        for (int iz = 0; iz < Nhankel; ++iz) {
-            double k = sqrt(kperp2 + kzarr[iz] * kzarr[iz]),
-                   k_rL = k * rscale_long;
-            psarr[iz + Nhankel * iperp] = evalExplicit(k, kzarr[iz])
-                                          * (1.0 - exp(-k_rL * k_rL));
-        }
-    }
-
+    for (int iperp = 0; iperp < Nhankel; ++iperp)
+        for (int iz = 0; iz < Nhankel; ++iz)
+            psarr[iz + Nhankel * iperp] = 
+                interp2d_pS.evaluate(kperparr[iperp], kzarr[iz]);
+    // evaluate(kperp, k * k_fund[2])
     #ifndef NUSE_LOGR_INTERP
         interp2d_cfS = hankel.transform<INTERP_COSMO_2D>(
             psarr.get(), ltrunc, ltrunc, 0, true);

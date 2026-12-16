@@ -78,6 +78,27 @@ namespace fidcosmo {
 
         void write(ioh::Qu3dFile *out);
     };
+    /* ## DESI DR2 combined results
+        b_F -0.1352
+        alpha_F 2.9
+        beta_F 1.445
+        b_HCD -0.0206
+        b_SiIII-1207 -0.0073
+        b_SiII-1190 -0.0037
+        b_SiII-1193 -0.00318
+        b_SiII-1260 -0.00367
+        beta_HCD 0.508
+        beta_metal 0.5
+        sigma_v 5.0
+
+        ## Table 7 (Planck at z=2.4) of Arinyo
+        k_p 19.5
+        q_1 0.851
+        # kvanu = 1.06 
+        a_nu 0.548
+        b_nu 1.61
+        k_nu 1.1121889765315955
+    */
 
     const config_map arinyo_default_parameters ({
         /* These defaults are obtained from Chabanier+24 Table A3 for z=2.4.
@@ -124,7 +145,7 @@ namespace fidcosmo {
 
         std::unique_ptr<fidcosmo::FlatLCDM> cosmo;
 
-        void _cacheInterp2D();
+        void _cacheInterp2D(bool use_yamamoto);
         void _construcP1D();
         void _getCorrFunc2dS();
         void _getCorrFunc1dL();
