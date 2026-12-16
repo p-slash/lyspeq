@@ -145,7 +145,8 @@ namespace fidcosmo {
 
         std::unique_ptr<fidcosmo::FlatLCDM> cosmo;
 
-        void _cacheInterp2D(bool use_yamamoto);
+        void _constructLargeScale(bool use_yamamoto);
+        void _constructTotalSmall2Ds();
         void _construcP1D();
         void _getCorrFunc2dS();
         void _getCorrFunc1dL();
@@ -167,7 +168,7 @@ namespace fidcosmo {
             DiscreteCubicInterpolation1D, INTERP_COSMO_2D
         > interp2d_pL, interp2d_pS, interp2d_pT;
 
-        std::unique_ptr<DiscreteCubicInterpolation1D> interp1d_pL_ell[NELL_PL_ELL];
+        MultipoleInterpolation interp1d_pL_ell{NELL_PL_ELL};
         /* This function reads following keys from config file:
         b_F: double
         alpha_F (double): Redshift growth power of b_F.

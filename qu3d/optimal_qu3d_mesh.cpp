@@ -151,7 +151,7 @@ void Qu3DEstimator::multMeshCompYamamoto() {
                     }
                 );
             }
-            mesh.convolvePell(p3d_model->interp1d_pL_ell[hell].get(),
+            mesh.convolvePell(p3d_model->interp1d_pL_ell[hell],
                               predeconvolve_cic_window);
 
             double dt = mytime::timer.getTime();
