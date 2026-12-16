@@ -163,7 +163,7 @@ namespace fidcosmo {
 
     public:
         bool spectro_off, growth_off;
-        DiscreteLogLogInterpolation2D<
+        DiscreteLogInterpolation2D<
             DiscreteCubicInterpolation1D, INTERP_COSMO_2D
         > interp2d_pL, interp2d_pS, interp2d_pT;
 

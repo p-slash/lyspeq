@@ -144,7 +144,7 @@ public:
 
     template<class T1, class T2>
     void convolvePk(
-            const DiscreteLogLogInterpolation2D<T1, T2> &Pk,
+            const DiscreteLogInterpolation2D<T1, T2> &Pk,
             bool predeconvolve=false
     ) {
         // S . x multiplication
@@ -185,7 +185,7 @@ public:
 
     template<class T1, class T2>
     void convolveSqrtPk(
-            const DiscreteLogLogInterpolation2D<T1, T2> &Pk,
+            const DiscreteLogInterpolation2D<T1, T2> &Pk,
             bool predeconvolve=false
     ) {
         double norm = cellvol * invsqrtcellvol * invtotalvol;
