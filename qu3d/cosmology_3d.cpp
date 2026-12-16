@@ -340,7 +340,7 @@ double ArinyoP3DModel::getSpectroWindow2(double kz) const {
 
 
 void ArinyoP3DModel::_constructLargeScale(bool use_yamamoto) {
-    constexpr int NLNK = 1024;
+    constexpr int NLNK = 2048;
     const double dlnk = (LNKMAX - LNKMIN) / (NLNK - 1);
 
     if (use_yamamoto) {
@@ -380,12 +380,9 @@ void ArinyoP3DModel::_constructLargeScale(bool use_yamamoto) {
 
             for (int iz = 0; iz < NLNK; ++iz) {
                 double kz = exp(LNKMIN + iz * dlnk),
-                    k = sqrt(kperp * kperp + kz * kz),
-                    k_rL = k * rscale_long;
-
-                double ptot = evalExplicit(k, kz);
-                k_rL *= -k_rL;
-                PL[iz + NLNK * iperp] = ptot + k_rL;
+                       k = sqrt(kperp * kperp + kz * kz),
+                       k_rL = k * rscale_long;
+                PL[iz + NLNK * iperp] = evalExplicit(k, kz) * exp(-k_rL * k_rL);
             }
         }
         interp2d_pL.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, PL.get(), NLNK, NLNK);
@@ -393,12 +390,12 @@ void ArinyoP3DModel::_constructLargeScale(bool use_yamamoto) {
         #pragma omp parallel for
         for (int i = 0; i < NLNK; ++i) {
             double k = exp(LNKMIN + i * dlnk), k_rL = k * rscale_long;
-            k_rL *= -k_rL;
+            k_rL = exp(-k_rL * k_rL);
 
             double pperp = evalExplicit(k, 0), pz = evalExplicit(k, k);
             /* Large-scale 1D */
-            PL[i] = pperp + k_rL;
-            PL[i + NLNK] = pz + k_rL;
+            PL[i] = pperp * k_rL;
+            PL[i + NLNK] = pz * k_rL;
         }
         interp2d_pL.setInterpX(LNKMIN, dlnk, NLNK, PL.get());
         interp2d_pL.setInterpY(LNKMIN, dlnk, NLNK, PL.get() + NLNK);
@@ -406,7 +403,7 @@ void ArinyoP3DModel::_constructLargeScale(bool use_yamamoto) {
 }
 
 void ArinyoP3DModel::_constructTotalSmall2Ds() {
-    constexpr int N = 1024;
+    constexpr int N = 2048;
     const double dlnk = (LNKMAX - LNKMIN) / (N - 1);
     auto PT = std::make_unique<double[]>(N * N),
          PS = std::make_unique<double[]>(N * N);
