@@ -257,7 +257,7 @@ const std::unordered_map<std::string, double> metal_line_map ({
     {"b_SiII-1193", 1193.28}, {"b_SiII-1260", 1260.42},
 });
 
-ArinyoP3DModel::ArinyoP3DModel(ConfigFile &config) : _varlss(0) {
+ArinyoP3DModel::ArinyoP3DModel(ConfigFile &config) {
     config.addDefaults(arinyo_default_parameters);
     config.addDefaults(metals_default_parameters);
     config.addDefaults(other_settings_default_parameters);
@@ -318,7 +318,7 @@ ArinyoP3DModel::ArinyoP3DModel(ConfigFile &config) : _varlss(0) {
 }
 
 
-void ArinyoP3DModel::construct() {
+void ArinyoP3DModel::construct(bool use_yamamoto) {
     _construcP1D();
     _cacheInterp2D();
     _getCorrFunc2dS();
@@ -356,7 +356,7 @@ void ArinyoP3DModel::_cacheInterp2D() {
                    k = sqrt(kperp * kperp + kz * kz),
                    k_rL = k * rscale_long;
 
-            double ptot = log(std::clamp(evalExplicit(k, kz), SAFE_ZERO));
+            double ptot = log(evalExplicit(k, kz) + SAFE_ZERO);
 
             /* Large-scale 2D */
             k_rL *= -k_rL;
@@ -371,11 +371,8 @@ void ArinyoP3DModel::_cacheInterp2D() {
      /* Small-scale 2D */
     for (int i = 0; i < N * N; ++i) {
         //lnP_L[i] = log(std::clamp(exp(lnP_T[i]) - exp(lnP_L[i]), SAFE_ZERO));
-        double x = lnP_L[i] - lnP_T[i];
-        if (x > = 0)
-            lnP_L[i] = log(SAFE_ZERO);
-        else
-            lnP_L[i] = lnP_T[i] + std::log(-std::expm1(x))
+        double x = lnP_L[i] - lnP_T[i];  // < 0;
+        lnP_L[i] = lnP_T[i] + std::log(-std::expm1(x) + SAFE_ZERO);
     }
     interp2d_pS.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, lnP_L.get(), N, N);
 
@@ -393,7 +390,7 @@ void ArinyoP3DModel::_cacheInterp2D() {
         lnP_L[i + N] = pz + k_rL;
 
         /* Small-scale 1D */
-        k_rL = log(1.0 - exp(k_rL) + SAFE_ZERO);
+        k_rL = log(-std::expm1(k_rL) + SAFE_ZERO);
         lnP_L[i + 2 * N] = pperp + k_rL;
         lnP_L[i + 3 * N] = pz + k_rL;
 
@@ -528,26 +525,31 @@ void ArinyoP3DModel::_getCorrFunc1dL() {
 
 
 void ArinyoP3DModel::_calcMultipoles() {
-    constexpr int nmu = 501;
-    constexpr double dmu = 1.0 / (nmu - 1), dlnk = 0.02;
+    constexpr int N = 100;
+    constexpr double dlnk = 0.02;
     const int nlnk = ceil((LNKMAX - LNKMIN) / dlnk);
+
+    double xi[N], wi[N], pell[N], f[N];
     double p3d_l[nlnk];
 
+    gsl_integration_glfixed_table *t = gsl_integration_glfixed_table_alloc(N);
+    for (size_t i = 0; i < N; ++i)
+        gsl_integration_glfixed_point(0, 1, i, &xi[i], &wi[i], t);
+    gsl_integration_glfixed_table_free(t);
+
     for (int l = 0; l < p3d_ell_T.getNell(); ++l) {
+        for (size_t i = 0; i < N; ++i)
+            pell[i] = legendre(2 * l, xi[i]);
         #pragma omp parallel for
         for (int i = 0; i < nlnk; ++i) {
-            double p3d_l_integrand[nmu];
             double k = exp(LNKMIN + i * dlnk);
-
-            for (int j = 0; j < nmu; ++j) {
-                double mu = j * dmu;
-
-                p3d_l_integrand[j] = legendre(2 * l, mu) * evalExplicit(k, k * mu);
-            }
-
-            p3d_l[i] = trapz(p3d_l_integrand, nmu, dmu) * (4 * l + 1);
+            for (size_t j = 0; j < N; ++j)
+                f[j] = evalExplicit(k, k * xi[j]);
+            double sum = 0;
+            for (size_t j = 0; j < N; ++j)
+                sum += wi[j] * pell[j] * f[j];
+            p3d_l[i] = sum * (4 * l + 1);
         }
-
         p3d_ell_T.setInterpEll(l, LNKMIN, dlnk, nlnk, p3d_l);
     }
 

@@ -105,6 +105,7 @@ namespace fidcosmo {
     class ArinyoP3DModel {
     public:
         static constexpr double MAX_R_FACTOR = 20.0;
+        static constexpr int NELL_PL_ELL = 3;
     private:
         double _D_pivot, _z1_pivot, _sigma_mpc, _deltar_mpc;
         double b_F, alpha_F, beta_F, k_p, q_1, a_nu, b_nu, k_nu, rscale_long, rmax;
@@ -145,8 +146,7 @@ namespace fidcosmo {
             DiscreteCubicInterpolation1D, INTERP_COSMO_2D
         > interp2d_pL, interp2d_pS, interp2d_pT;
 
-        std::vector<std::unique_ptr<DiscreteCubicInterpolation1D>>
-            interp1d_pL_ell;
+        std::unique_ptr<DiscreteCubicInterpolation1D> interp1d_pL_ell[NELL_PL_ELL];
         /* This function reads following keys from config file:
         b_F: double
         alpha_F (double): Redshift growth power of b_F.
@@ -164,7 +164,7 @@ namespace fidcosmo {
             if (spectro_off)  return;
             _sigma_mpc = sigma;  _deltar_mpc = delta_r;
         }
-        void construct();
+        void construct(bool use_yamamoto);
         double getSpectroWindow2(double kz) const;
         const fidcosmo::FlatLCDM* getCosmoPtr() const { return cosmo.get(); }
         double getRedshiftEvolution(double z1) const {
