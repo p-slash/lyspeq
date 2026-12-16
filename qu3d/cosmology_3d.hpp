@@ -106,7 +106,7 @@ namespace fidcosmo {
     public:
         static constexpr double MAX_R_FACTOR = 20.0;
     private:
-        double _varlss, _D_pivot, _z1_pivot, _sigma_mpc, _deltar_mpc;
+        double _D_pivot, _z1_pivot, _sigma_mpc, _deltar_mpc;
         double b_F, alpha_F, beta_F, k_p, q_1, a_nu, b_nu, k_nu, rscale_long, rmax;
         double b_HCD, beta_HCD, L_HCD, beta_metal, sigma_v;
         double KMAX_HALO;
@@ -165,7 +165,6 @@ namespace fidcosmo {
             _sigma_mpc = sigma;  _deltar_mpc = delta_r;
         }
         void construct();
-        void calcVarLss(bool pp_enabled);
         double getSpectroWindow2(double kz) const;
         const fidcosmo::FlatLCDM* getCosmoPtr() const { return cosmo.get(); }
         double getRedshiftEvolution(double z1) const {
@@ -248,8 +247,6 @@ namespace fidcosmo {
                 return interp2d_cfS->evaluate(rz, rperp);
             }
         #endif
-
-        double getVarLss() const { return _varlss; }
         
         double getRmax() const { return rmax; }
         /* R_L of the long/short split: P_L = P exp(-k^2 R_L^2),

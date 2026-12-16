@@ -339,41 +339,6 @@ double ArinyoP3DModel::getSpectroWindow2(double kz) const {
 }
 
 
-void ArinyoP3DModel::calcVarLss(bool pp_enabled) {
-    constexpr int nlnk = 32*188/*=6016*/;
-    const double dlnk = (LNKMAX - LNKMIN) / (nlnk - 1);
-    double powers_kperp[nlnk];
-
-    std::function<double(double)> eval_ls_supp;
-    if (pp_enabled)
-        eval_ls_supp = [](double k) { return 1; };
-    else {
-        double rl = rscale_long;
-        eval_ls_supp = [rl](double k) {
-            double k_rL = k * rl;
-            k_rL *= -k_rL;
-            return exp(k_rL);
-        };
-    }
-
-    #pragma omp parallel for
-    for (int i = 0; i < nlnk; ++i) {
-        double powers_kz[nlnk];
-        double kperp2 = exp(LNKMIN + i * dlnk);
-        kperp2 *= kperp2;
-        for (int j = 0; j < nlnk; ++j) {
-            double kz = exp(LNKMIN + j * dlnk), k = sqrt(kperp2 + kz * kz);
-            powers_kz[j] = kz * evalExplicit(k, kz);
-            powers_kz[j] *= eval_ls_supp(k);
-        }
-
-        powers_kperp[i] = kperp2 * trapz(powers_kz, nlnk, dlnk);
-    }
-
-    _varlss = trapz(powers_kperp, nlnk, dlnk) / TWO_PI2;
-}
-
-
 void ArinyoP3DModel::_cacheInterp2D() {
     constexpr int N = 1024;
     const double dlnk = (LNKMAX - LNKMIN) / (N - 1);

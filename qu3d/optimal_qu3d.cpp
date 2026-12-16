@@ -243,7 +243,6 @@ void logPmodel() {
             k, kz, p3d_model->interp2d_pL.evaluate(k, kz));
     }
     DEBUG_LOG("\n");
-    DEBUG_LOG("VarLss: %.5e\n", p3d_model->getVarLss());
 }
 #else
 #define CHECK_ISNAN(X, Y, Z)
@@ -866,11 +865,9 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
 
     LOG::LOGGER.STD("Calculating cosmology model.\n");
     p3d_model->construct();
-    p3d_model->calcVarLss(pp_enabled);
     LOG::LOGGER.STD(
-        "VarLSS: %.3e. Var1dT: %.3e. Var1dS: %.3e. Var1dL: %.3e.\n",
-        p3d_model->getVarLss(), p3d_model->getVar1dT(),
-        p3d_model->getVar1dS(), p3d_model->getVar1dL());
+        "Var1dT: %.3e. Var1dS: %.3e. Var1dL: %.3e.\n",
+        p3d_model->getVar1dT(), p3d_model->getVar1dS(), p3d_model->getVar1dL());
     logPmodel();
     bins::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
     bins::setBinningFunctions(
