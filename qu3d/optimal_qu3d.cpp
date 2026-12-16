@@ -863,12 +863,6 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
 
     _readQSOFiles(flist, findir);
 
-    LOG::LOGGER.STD("Calculating cosmology model.\n");
-    p3d_model->construct();
-    LOG::LOGGER.STD(
-        "Var1dT: %.3e. Var1dS: %.3e. Var1dL: %.3e.\n",
-        p3d_model->getVar1dT(), p3d_model->getVar1dS(), p3d_model->getVar1dL());
-    logPmodel();
     bins::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
     bins::setBinningFunctions(
         config.getInteger("PowerSpectrumBinningMethod"),
@@ -887,6 +881,12 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
         LOG::LOGGER.STD("Using Yamamoto derivatives on the mesh. "
                         "Number of FFTs: %d\n", yamamoto->getNumFfts());
     }
+    LOG::LOGGER.STD("Calculating cosmology model.\n");
+    p3d_model->construct(use_yamamoto);
+    LOG::LOGGER.STD(
+        "Var1dT: %.3e. Var1dS: %.3e. Var1dL: %.3e.\n",
+        p3d_model->getVar1dT(), p3d_model->getVar1dS(), p3d_model->getVar1dL());
+    logPmodel();
 
     _openResultsFile();
 

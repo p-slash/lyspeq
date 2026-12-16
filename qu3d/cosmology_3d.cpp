@@ -340,13 +340,13 @@ double ArinyoP3DModel::getSpectroWindow2(double kz) const {
 
 
 void ArinyoP3DModel::_cacheInterp2D() {
+    #error "ArinyoP3DModel::_cacheInterp2D needs to be reworked for interp1d_pL_ell"
     constexpr int N = 1024;
     const double dlnk = (LNKMAX - LNKMIN) / (N - 1);
     auto lnP_L = std::make_unique<double[]>(N * N),
-         lnP_S = std::make_unique<double[]>(N * N),
          lnP_T = std::make_unique<double[]>(N * N);
 
-    /* Large-scale and small-scale 2Ds */
+    /* Large-scale and total 2Ds */
     #pragma omp parallel for
     for (int iperp = 0; iperp < N; ++iperp) {
         double kperp = exp(LNKMIN + iperp * dlnk);
@@ -356,22 +356,28 @@ void ArinyoP3DModel::_cacheInterp2D() {
                    k = sqrt(kperp * kperp + kz * kz),
                    k_rL = k * rscale_long;
 
-            double ptot = log(evalExplicit(k, kz) + SAFE_ZERO);
+            double ptot = log(std::clamp(evalExplicit(k, kz), SAFE_ZERO));
 
             /* Large-scale 2D */
             k_rL *= -k_rL;
             lnP_L[iz + N * iperp] = ptot + k_rL;
-            /* Small-scale 2D */
-            k_rL = log(1.0 - exp(k_rL) + SAFE_ZERO);
-            lnP_S[iz + N * iperp] = ptot + k_rL;
             /* Total 2D */
             lnP_T[iz + N * iperp] = ptot;
         }
     }
 
     interp2d_pL.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, lnP_L.get(), N, N);
-    interp2d_pS.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, lnP_S.get(), N, N);
     interp2d_pT.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, lnP_T.get(), N, N);
+     /* Small-scale 2D */
+    for (int i = 0; i < N * N; ++i) {
+        //lnP_L[i] = log(std::clamp(exp(lnP_T[i]) - exp(lnP_L[i]), SAFE_ZERO));
+        double x = lnP_L[i] - lnP_T[i];
+        if (x > = 0)
+            lnP_L[i] = log(SAFE_ZERO);
+        else
+            lnP_L[i] = lnP_T[i] + std::log(-std::expm1(x))
+    }
+    interp2d_pS.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, lnP_L.get(), N, N);
 
     /* Large-scale and small-scale 1Ds */
     #pragma omp parallel for
