@@ -9,6 +9,7 @@
 
 #include "core/omp_manager.hpp"
 #include "mathtools/my_random.hpp"
+#include "mathtools/mathutils.hpp"
 #include "mathtools/discrete_interpolation.hpp"
 
 #ifdef _OPENMP
@@ -167,20 +168,36 @@ public:
 
     void convolvePell(
             const DiscreteCubicInterpolation1D *Pell,
+            const std::array<int, 3> &p, double coeff,
             bool predeconvolve=false
     ) {
         const float ln2_half = 0.5 * log(2.0);
+        static auto kz_power = std::make_unique<double[]>(ngrid_kz);
+        const int half_p_sum = (p[0] + p[1] + p[2]) / 2;
+
+        for (size_t k = 0; k < ngrid_kz; ++k)
+            kz_power[k] = invtotalvol * coeff * fast_pow(k * k_fund[2], p[2]);
+
         fftw_execute(p_x2k);
 
         if (predeconvolve)  sharpen2();
 
-        field_k[0] = 0;  // Remove DC mode
-        #pragma omp parallel for
-        for (size_t i = 1; i < size_complex; ++i) {
-            double kv[3];
-            getKFromIndex(i, kv);
-            double lnk = ln2_half * fastlog2(kv[0]*kv[0] + kv[1]*kv[1] + kv[2]*kv[2]);
-            field_k[i] *= invtotalvol * Pell->evaluate(lnk);
+        #pragma omp parallel for collapse(2)
+        for (size_t ij = 0; ij < ngrid_xy; ++ij) {
+            double kx, ky;
+            double kperp2 = getKperpFromIperp(ij, kx, ky);
+            double kxy_pow = fast_pow(kx, p[0]) * fast_pow(ky, p[1]);
+            kperp2 *= kperp2;
+
+            for (size_t k = 0; k < ngrid_kz; ++k) {
+                if ((k == 0) && (ij == 0))
+                    field_k[0] = 0;
+                const double kz = k * k_fund[2],
+                             kt = kz * kz + kperp2;
+                double hat = kxy_pow * kz_power[k] / fast_pow(kt, half_p_sum);
+                double lnk = ln2_half * fastlog2(kt);
+                field_k[k + ngrid_kz * ij] *= hat * Pell->evaluate(lnk);
+            }
         }
         fftw_execute(p_k2x);
     }
