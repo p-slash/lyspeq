@@ -455,7 +455,7 @@ void Qu3DEstimator::_readQSOFiles(
     CosmicQuasar::allocRrmat(max_qN * max_qN);
 
     LOG::LOGGER.STD(
-        "There are %d quasars and %ld number of pixels. "
+        "There are %zu quasars and %ld number of pixels. "
         "Reading QSO files took %.2f m.\n",
         quasars.size(), num_all_pixels, t2 - t1);
 }
@@ -812,7 +812,7 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     max_conj_grad_steps = config.getInteger("MaxConjGradSteps");
     predeconvolve_cic_window = config.getInteger("DeconvolveCICWindow") > 0;
     int use_tsc_interpolation = config.getInteger("UseTscInterpolation") > 0;
-    RINTERP_NTHREADS = config.getInteger("ReverseInterpolationThreadNum");
+    RINTERP_NTHREADS = std::max(1, config.getInteger("ReverseInterpolationThreadNum"));
     max_monte_carlos = config.getInteger("MaxMonteCarlos");
     mock_grid_res_factor = config.getInteger("MockGridResolutionFactor");
     test_gaussian_field = config.getInteger("TestGaussianField") > 0;
@@ -851,7 +851,7 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     logCosmoDist(); logCosmoHubble(); 
 
     bins::NUMBER_OF_P_BANDS = bins::NUMBER_OF_K_BANDS * bins::NUMBER_OF_MULTIPOLES;
-    bins::DK_BIN = bins::KBAND_CENTERS[1] - bins::KBAND_CENTERS[0];
+    bins::DK_BIN = bins::KBAND_EDGES[1] - bins::KBAND_EDGES[0];
     bins::FISHER_SIZE = bins::NUMBER_OF_P_BANDS * bins::NUMBER_OF_P_BANDS;
 
     raw_power = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
