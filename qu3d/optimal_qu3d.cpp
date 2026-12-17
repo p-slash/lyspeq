@@ -972,7 +972,8 @@ void Qu3DEstimator::multiplyCovVector(bool mesh_enabled) {
 
     // Add long wavelength mode to Cy
     if (mesh_enabled) {
-        multMeshComp();
+        if (use_yamamoto)  multMeshCompYamamoto();
+        else  multMeshComp();
     }
     else {
         #pragma omp parallel for
