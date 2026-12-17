@@ -239,8 +239,8 @@ namespace fidcosmo {
             double evalCorrFunc2dS(float rperp, float rz) const {
                 /* Evaluate small-scale CF using interpolation. */
                 const static float
-                    rz_min = exp2f(interp2d_cfS->getX1()),
-                    rperp_min = exp2f(interp2d_cfS->getY1()),
+                    rz_min = fastexp2(interp2d_cfS->getX1()),
+                    rperp_min = fastexp2(interp2d_cfS->getY1()),
                     rmax2f = rmax * rmax;
 
                 float r2 = rperp * rperp + rz * rz;

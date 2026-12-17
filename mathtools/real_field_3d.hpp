@@ -169,15 +169,17 @@ public:
             const DiscreteCubicInterpolation1D *Pell,
             bool predeconvolve=false
     ) {
+        const float ln2_half = 0.5 * log(2.0);
         fftw_execute(p_x2k);
 
         if (predeconvolve)  sharpen2();
 
+        field_k[0] = 0;  // Remove DC mode
         #pragma omp parallel for
-        for (size_t i = 0; i < size_complex; ++i) {
+        for (size_t i = 1; i < size_complex; ++i) {
             double kv[3];
             getKFromIndex(i, kv);
-            double lnk = 0.5 * log(kv[0]*kv[0] + kv[1]*kv[1] + kv[2]*kv[2]);
+            double lnk = ln2_half * fastlog2(kv[0]*kv[0] + kv[1]*kv[1] + kv[2]*kv[2]);
             field_k[i] *= invtotalvol * Pell->evaluate(lnk);
         }
         fftw_execute(p_k2x);
