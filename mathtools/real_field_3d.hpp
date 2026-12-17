@@ -182,7 +182,8 @@ public:
 
         if (predeconvolve)  sharpen2();
 
-        #pragma omp parallel for collapse(2)
+        field_k[0] = 0;
+        #pragma omp parallel for
         for (size_t ij = 0; ij < ngrid_xy; ++ij) {
             double kx, ky;
             double kperp2 = getKperpFromIperp(ij, kx, ky);
@@ -191,7 +192,7 @@ public:
 
             for (size_t k = 0; k < ngrid_kz; ++k) {
                 if ((k == 0) && (ij == 0))
-                    field_k[0] = 0;
+                    continue;
                 const double kz = k * k_fund[2],
                              kt = kz * kz + kperp2;
                 double hat = kxy_pow * kz_power[k] / fast_pow(kt, half_p_sum);
