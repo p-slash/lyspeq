@@ -906,7 +906,7 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
         mympi::barrier();
         if (mympi::this_pe != 0)  {
             if (neighbors_file.empty())
-                neighbors_file = "!" + process::FNAME_BASE + "-quasar-neighbors.fits";
+                neighbors_file = process::FNAME_BASE + "-quasar-neighbors.fits";
             _readNeighbors(neighbors_file);
         }
         mympi::barrier();
