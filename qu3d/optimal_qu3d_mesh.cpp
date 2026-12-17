@@ -129,8 +129,8 @@ void Qu3DEstimator::multMeshCompYamamoto() {
     
     // ell = 0
     _reverseInterpolate(mesh, quasars, [](const CosmicQuasar *q) {return q->in_isig;});
-
-    for (int hell = 0; hell < bins::NUMBER_OF_MULTIPOLES; ++hell) {
+    const int NellYama = p3d_model->interp1d_pL_ell.getNell();
+    for (int hell = 0; hell < NellYama; ++hell) {
         const int p_sum = 2 * hell;  // p[0] + p[1] + p[2]
         const yama::Terms &terms = yamamoto->getTerms(hell);
         const int nterms = terms.powers.size();
