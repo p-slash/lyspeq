@@ -181,6 +181,23 @@ static inline float fastlog2 (float x) {
 }
 
 
+// Approximate 2^p, the inverse of fastlog2. Valid for p < 128; inputs below
+// -126 are clipped to -126.
+static inline float fastexp2 (float p) {
+    float offset = (p < 0) ? 1.0f : 0.0f;
+    float clipp = (p < -126) ? -126.0f : p;
+    int w = clipp;
+    float z = clipp - w + offset;
+    union { uint32_t i; float f; } v = {
+        static_cast<uint32_t>((1 << 23) * (
+            clipp + 121.2740575f + 27.7280233f / (4.84252568f - z)
+            - 1.49012907f * z))
+    };
+
+    return v.f;
+}
+
+
 static inline float fasterlog2 (float x) {
     union { float f; uint32_t i; } vx = { x };
     float y = vx.i;
