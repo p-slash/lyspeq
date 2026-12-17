@@ -319,6 +319,7 @@ ArinyoP3DModel::ArinyoP3DModel(ConfigFile &config) {
 
 
 void ArinyoP3DModel::construct(bool use_yamamoto) {
+    _construcP1D();
     _constructLargeScale(use_yamamoto);
     _constructTotalSmall2Ds();
     _getCorrFunc2dS();
@@ -345,7 +346,7 @@ void ArinyoP3DModel::_constructLargeScale(bool use_yamamoto) {
 
     if (use_yamamoto) {
         constexpr int N = 100;
-        double xi[N], wi[N], pell[N], f[N];
+        double xi[N], wi[N], pell[N];
         double p3d_l[NLNK];
 
         gsl_integration_glfixed_table *t = 
@@ -356,16 +357,16 @@ void ArinyoP3DModel::_constructLargeScale(bool use_yamamoto) {
 
         for (int l = 0; l < NELL_PL_ELL; ++l) {
             for (size_t i = 0; i < N; ++i)
-                pell[i] = legendre(2 * l, xi[i]);
+                pell[i] = wi[i] * legendre(2 * l, xi[i]);
             #pragma omp parallel for
             for (int i = 0; i < NLNK; ++i) {
                 double k = exp(LNKMIN + i * dlnk), k_rL = k * rscale_long;
-                for (size_t j = 0; j < N; ++j)
-                    f[j] = evalExplicit(k, k * xi[j]) * exp(-k_rL * k_rL);
                 double sum = 0;
-                for (size_t j = 0; j < N; ++j)
-                    sum += wi[j] * pell[j] * f[j];
-                p3d_l[i] = sum * (4 * l + 1);
+                for (size_t j = 0; j < N; ++j) {
+                    double f = evalExplicit(k, k * xi[j]);
+                    sum += pell[j] * f;
+                }
+                p3d_l[i] = sum * (4 * l + 1) * exp(-k_rL * k_rL);
             }
             interp1d_pL_ell.setInterpEll(l, LNKMIN, dlnk, NLNK, p3d_l);
         }
@@ -553,7 +554,7 @@ void ArinyoP3DModel::_calcMultipoles() {
     constexpr double dlnk = 0.02;
     const int nlnk = ceil((LNKMAX - LNKMIN) / dlnk);
 
-    double xi[N], wi[N], pell[N], f[N];
+    double xi[N], wi[N], pell[N];
     double p3d_l[nlnk];
 
     gsl_integration_glfixed_table *t = gsl_integration_glfixed_table_alloc(N);
@@ -563,15 +564,15 @@ void ArinyoP3DModel::_calcMultipoles() {
 
     for (int l = 0; l < p3d_ell_T.getNell(); ++l) {
         for (size_t i = 0; i < N; ++i)
-            pell[i] = legendre(2 * l, xi[i]);
+            pell[i] = wi[i] * legendre(2 * l, xi[i]);
         #pragma omp parallel for
         for (int i = 0; i < nlnk; ++i) {
             double k = exp(LNKMIN + i * dlnk);
-            for (size_t j = 0; j < N; ++j)
-                f[j] = evalExplicit(k, k * xi[j]);
             double sum = 0;
-            for (size_t j = 0; j < N; ++j)
-                sum += wi[j] * pell[j] * f[j];
+            for (size_t j = 0; j < N; ++j) {
+                double f = evalExplicit(k, k * xi[j]);
+                sum += pell[j] * f;
+            }
             p3d_l[i] = sum * (4 * l + 1);
         }
         p3d_ell_T.setInterpEll(l, LNKMIN, dlnk, nlnk, p3d_l);
