@@ -7,6 +7,7 @@
 
 #include "qu3d/cosmology_3d.hpp"
 #include "io/io_helper_functions.hpp"
+#include "io/logger.hpp"
 #include "mathtools/interpolation.hpp"
 #include "qu3d/ps2cf_2d.hpp"
 #include "core/omp_manager.hpp"

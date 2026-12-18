@@ -1,7 +1,9 @@
 #include <unordered_map>
 #include <sys/resource.h>
 
+// Used in extra.cpp
 #include <gsl/gsl_errno.h>
+#include <gsl/gsl_integration.h>
 
 #include "qu3d/optimal_qu3d.hpp"
 #include "qu3d/cosmology_3d.hpp"
@@ -10,7 +12,6 @@
 #include "core/mpi_manager.hpp"
 #include "core/progress.hpp"
 #include "mathtools/stats.hpp"
-#include <gsl/gsl_integration.h>
 #include "io/logger.hpp"
 
 namespace specifics {
