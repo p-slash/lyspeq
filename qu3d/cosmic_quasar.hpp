@@ -480,9 +480,9 @@ public:
             truth[i] = isig[i] * growth[i] * mesh.forwardInterpolate(r.get() + 3 * i);
     }
 
-    void interpAddMesh2TruthIsig(const RealField3D &mesh) {
+    void interpAddMesh2TruthIsig(const RealField3D &mesh, double w=1.0) {
         for (int i = 0; i < N; ++i)
-            truth[i] += isig[i] * growth[i] * mesh.forwardInterpolate(r.get() + 3 * i);
+            truth[i] += w * isig[i] * growth[i] * mesh.forwardInterpolate(r.get() + 3 * i);
     }
 
     /* overwrite qFile->delta */

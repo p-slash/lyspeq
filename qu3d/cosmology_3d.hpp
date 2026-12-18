@@ -132,7 +132,7 @@ namespace fidcosmo {
         double _D_pivot, _z1_pivot, _sigma_mpc, _deltar_mpc;
         double b_F, alpha_F, beta_F, k_p, q_1, a_nu, b_nu, k_nu, rscale_long, rmax;
         double b_HCD, beta_HCD, L_HCD, beta_metal, sigma_v;
-        double KMAX_HALO;
+        double KMAX_HALO, _sqrt_pL_fit_err = 0;
 
         std::vector<std::pair<double, double>> b_dr_pair_metals;
         std::unique_ptr<DiscreteCubicInterpolation1D> interp_growth;
@@ -174,6 +174,9 @@ namespace fidcosmo {
            Q_n = sum_{ell >= n} L_{2ell, 2n} P_2ell. Only with Yamamoto. */
         MultipoleInterpolation interp1d_pL_mu2n{NELL_PL_ELL};
         yama::YamamotoBianchiTerms yamamoto_terms{NELL_PL_ELL};
+        /* sqrt(P_L(k, mu)) = sum_n R_n(k) mu^2n, truncated at n < NELL_PL_ELL.
+           Only with Yamamoto; used for Gaussian mocks. */
+        MultipoleInterpolation interp1d_sqrtpL_mu2n{NELL_PL_ELL};
         /* This function reads following keys from config file:
         b_F: double
         alpha_F (double): Redshift growth power of b_F.
@@ -239,6 +242,8 @@ namespace fidcosmo {
         double getVar1dS() const { return interp1d_cfS->get()[0]; }
         double getVar1dT() const { return interp1d_cfT->get()[0]; }
         double getVar1dL() const { return interp1d_cfL->get()[0]; }
+        /* max |(sum_n R_n mu^2n)^2 - P_L| / max_mu P_L over k, mu (Yamamoto) */
+        double getSqrtPLFitError() const { return _sqrt_pL_fit_err; }
 
         #ifndef NUSE_LOGR_INTERP
             double evalCorrFunc2dS(float rperp, float rz) const {

@@ -178,6 +178,7 @@ public:
     void multiplyCovSmallSqrt();
     void multiplyCovSmallSqrtPade();
     void replaceDeltasWithGaussianField();
+    void addYamamotoGaussianMesh();
     void replaceDeltasWithHighResGaussianField();
     void estimateNoiseBiasMc();
     void estimateTotalBiasMc();

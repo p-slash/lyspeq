@@ -355,31 +355,74 @@ void ArinyoP3DModel::_constructLargeScale(bool use_yamamoto) {
             gsl_integration_glfixed_point(0, 1, i, &xi[i], &wi[i], t);
         gsl_integration_glfixed_table_free(t);
 
-        for (int l = 0; l < NELL_PL_ELL; ++l) {
-            for (size_t i = 0; i < N; ++i)
-                pell[i] = wi[i] * legendre(2 * l, xi[i]);
-            #pragma omp parallel for
-            for (int i = 0; i < NLNK; ++i) {
-                double k = exp(LNKMIN + i * dlnk), k_rL = k * rscale_long;
-                double sum = 0;
-                for (size_t j = 0; j < N; ++j) {
-                    double f = evalExplicit(k, k * xi[j]);
-                    sum += pell[j] * f;
+        /* f(k, mu) -> Legendre multipoles (out_ell) -> mu^2n coefficients
+           (out_mu2n). Truncation at ell < NELL_PL_ELL is the least-squares
+           fit in mu. */
+        auto project = [&](
+                const std::function<double(double, double)> &f,
+                MultipoleInterpolation &out_ell, MultipoleInterpolation &out_mu2n
+        ) {
+            for (int l = 0; l < NELL_PL_ELL; ++l) {
+                for (size_t i = 0; i < N; ++i)
+                    pell[i] = wi[i] * legendre(2 * l, xi[i]);
+                #pragma omp parallel for
+                for (int i = 0; i < NLNK; ++i) {
+                    double k = exp(LNKMIN + i * dlnk);
+                    double sum = 0;
+                    for (size_t j = 0; j < N; ++j)
+                        sum += pell[j] * f(k, xi[j]);
+                    p3d_l[i] = sum * (4 * l + 1);
                 }
-                p3d_l[i] = sum * (4 * l + 1) * exp(-k_rL * k_rL);
+                out_ell.setInterpEll(l, LNKMIN, dlnk, NLNK, p3d_l);
             }
-            interp1d_pL_ell.setInterpEll(l, LNKMIN, dlnk, NLNK, p3d_l);
-        }
 
-        for (int n = 0; n < NELL_PL_ELL; ++n) {
-            std::fill_n(p3d_l, NLNK, 0);
-            for (int l = n; l < NELL_PL_ELL; ++l) {
-                const double c = yama::legendreCoef(2 * l, 2 * n);
-                const double *pl = interp1d_pL_ell[l]->get();
-                for (int i = 0; i < NLNK; ++i)
-                    p3d_l[i] += c * pl[i];
+            for (int n = 0; n < NELL_PL_ELL; ++n) {
+                std::fill_n(p3d_l, NLNK, 0);
+                for (int l = n; l < NELL_PL_ELL; ++l) {
+                    const double c = yama::legendreCoef(2 * l, 2 * n);
+                    const double *pl = out_ell[l]->get();
+                    for (int i = 0; i < NLNK; ++i)
+                        p3d_l[i] += c * pl[i];
+                }
+                out_mu2n.setInterpEll(n, LNKMIN, dlnk, NLNK, p3d_l);
             }
-            interp1d_pL_mu2n.setInterpEll(n, LNKMIN, dlnk, NLNK, p3d_l);
+        };
+
+        project(
+            [this](double k, double mu) {
+                double k_rL = k * rscale_long;
+                return evalExplicit(k, k * mu) * exp(-k_rL * k_rL);
+            },
+            interp1d_pL_ell, interp1d_pL_mu2n);
+
+        MultipoleInterpolation sqrt_ell(NELL_PL_ELL);
+        project(
+            [this](double k, double mu) {
+                double k_rL = k * rscale_long;
+                return sqrt(std::max(0.0, evalExplicit(k, k * mu)))
+                       * exp(-0.5 * k_rL * k_rL);
+            },
+            sqrt_ell, interp1d_sqrtpL_mu2n);
+
+        /* Fit quality of sqrt where exp(-k^2 R_L^2) > 1e-6 */
+        _sqrt_pL_fit_err = 0;
+        const double kmax_fit = sqrt(-log(1e-6)) / rscale_long;
+        for (int i = 0; i < NLNK; ++i) {
+            double k = exp(LNKMIN + i * dlnk), k_rL = k * rscale_long;
+            if (k > kmax_fit)  break;
+            double pmax = 0, err = 0;
+            for (size_t j = 0; j < N; ++j) {
+                double p = evalExplicit(k, k * xi[j]) * exp(-k_rL * k_rL),
+                       s = 0, mu2n = 1;
+                for (int n = 0; n < NELL_PL_ELL; ++n) {
+                    s += interp1d_sqrtpL_mu2n[n]->get()[i] * mu2n;
+                    mu2n *= xi[j] * xi[j];
+                }
+                pmax = std::max(pmax, fabs(p));
+                err = std::max(err, fabs(s * s - p));
+            }
+            if (pmax > 0)
+                _sqrt_pL_fit_err = std::max(_sqrt_pL_fit_err, err / pmax);
         }
         interp2d_pL = interp1d_pL_ell.toDiscreteLogInterpolation2D(LNKMIN, dlnk, NLNK);
     }
