@@ -186,6 +186,7 @@ public:
     void testCovSqrt();
     void estimateFisherFromRndDeriv();
     void multiplyFisherDerivs(double *o1, double *o2);
+    void estimateFisherUsingCorrelatedTraces();
     void estimateFisherDirect();
 
     void multiplyAsVector(double m=0, double s=1.0);
