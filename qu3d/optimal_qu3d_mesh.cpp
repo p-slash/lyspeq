@@ -122,49 +122,84 @@ void _reverseInterpolate(
 
 
 void Qu3DEstimator::multMeshCompYamamoto() {
-    double t1 = mytime::timer.getTime(), t2 = 0;
+    /* Long-range covariance with the line of sight of each quasar (xhat):
+         P_L(k, mu) = sum_n Q_n(k) mu^2n,  mu^2n = sum_{|p| = 2n} c_p khat^p xhat^p,
+       where Q_n is interp1d_pL_mu2n and c_p is the multinomial coefficient.
+       Taking xhat at the source (A) or at the output (A^T) gives
+         A f   = sum_p c_p IFFT[Q_n khat^p FFT[xhat^p f]],
+         A^T f = sum_p c_p xhat^p IFFT[Q_n khat^p FFT[f]].
+       CG needs a symmetric matrix, so this applies (A + A^T) / 2. The n = 0
+       term is the same in both.
+       mesh_ya keeps FFT[f] for A^T, then accumulates A in k-space. */
+    double t1 = mytime::timer.getTime(), t2 = 0, t_interp = 0;
+    const MultipoleInterpolation &Qn = p3d_model->interp1d_pL_mu2n;
+    const int Nn = Qn.getNell();
+
     #pragma omp parallel for
     for (auto &qso : quasars)
         std::fill_n(qso->out, qso->N, 0.0);
-    
-    // ell = 0
-    _reverseInterpolate(mesh, quasars, [](const CosmicQuasar *q) {return q->in_isig;});
-    const int NellYama = p3d_model->interp1d_pL_ell.getNell();
-    for (int hell = 0; hell < NellYama; ++hell) {
-        const int p_sum = 2 * hell;  // p[0] + p[1] + p[2]
-        const yama::Terms &terms = yamamoto->getTerms(hell);
-        const int nterms = terms.powers.size();
 
-         for (int t = 0; t < nterms; ++t) {
-            const std::array<int, 3> &p = terms.powers[t];
-            const double coeff = terms.multinomialCoeffs[t];
-            // FFT[xhat^p f]
-            if (hell > 0) {
-                _reverseInterpolate(
-                    mesh, quasars,
-                    [&p](const CosmicQuasar *qso) {
-                        const double w = yama::getHatWeight(qso->vec.r, p);
-                        double *vec = CosmicQuasar::getCovInOmp();
-                        for (int i = 0; i < qso->N; ++i)
-                            vec[i] = w * qso->in_isig[i];
-                        return vec;
-                    }
-                );
-            }
-            mesh.convolvePell(p3d_model->interp1d_pL_ell[hell], p, coeff,
-                              predeconvolve_cic_window);
+    _reverseInterpolate(mesh_ya, quasars, [](const CosmicQuasar *q) {return q->in_isig;});
+    mesh_ya.rawFftX2K();  // FFT[f]
+
+    /* A^T / 2 for n > 0 */
+    for (int n = 1; n < Nn; ++n) {
+        const auto powers = yama::getPowers(2 * n);
+        const auto coeffs = yama::getMultinomialCoeffs(powers);
+
+        for (size_t t = 0; t < powers.size(); ++t) {
+            const std::array<int, 3> &p = powers[t];
+            mesh.copyFieldK(mesh_ya);
+            mesh.multiplyPellK(Qn[n], p, 0.5 * coeffs[t], predeconvolve_cic_window);
+            mesh.rawFftK2X();
 
             double dt = mytime::timer.getTime();
-            // Interpolate and Weight by isig
             #pragma omp parallel for
-            for (auto &qso : quasars)
-                qso->accMesh2Out(mesh);
-
-            t2 = mytime::timer.getTime();
-            ++timings["interp"].first;
-            timings["interp"].second += t2 - dt;
-         }
+            for (auto &qso : quasars) {
+                const double w = yama::getHatWeight(qso->vec.r, p);
+                for (int i = 0; i < qso->N; ++i)
+                    qso->out[i] += w * mesh.forwardInterpolate(qso->r.get() + 3 * i);
+            }
+            t_interp += mytime::timer.getTime() - dt;
+        }
     }
+
+    /* n = 0 in place: mesh_ya becomes the k-space accumulator. */
+    mesh_ya.multiplyPellK(Qn[0], {0, 0, 0}, 1.0, predeconvolve_cic_window);
+
+    /* A / 2 for n > 0 */
+    for (int n = 1; n < Nn; ++n) {
+        const auto powers = yama::getPowers(2 * n);
+        const auto coeffs = yama::getMultinomialCoeffs(powers);
+
+        for (size_t t = 0; t < powers.size(); ++t) {
+            const std::array<int, 3> &p = powers[t];
+            _reverseInterpolate(
+                mesh, quasars,
+                [&p](const CosmicQuasar *qso) {
+                    const double w = yama::getHatWeight(qso->vec.r, p);
+                    double *vec = CosmicQuasar::getCovInOmp();
+                    for (int i = 0; i < qso->N; ++i)
+                        vec[i] = w * qso->in_isig[i];
+                    return vec;
+                }
+            );
+            mesh.rawFftX2K();
+            mesh.multiplyPellK(Qn[n], p, 0.5 * coeffs[t], predeconvolve_cic_window);
+            mesh_ya.addFieldK(mesh);
+        }
+    }
+
+    mesh_ya.rawFftK2X();
+    double dt = mytime::timer.getTime();
+    #pragma omp parallel for
+    for (auto &qso : quasars)
+        qso->accMesh2Out(mesh_ya);
+
+    t2 = mytime::timer.getTime();
+    t_interp += t2 - dt;
+    ++timings["interp"].first;
+    timings["interp"].second += t_interp;
 
     if (verbose)
         LOG::LOGGER.STD("    multMeshCompYamamoto took %.2f s.\n", 60.0 * (t2 - t1));

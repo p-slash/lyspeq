@@ -169,6 +169,10 @@ namespace fidcosmo {
         > interp2d_pL, interp2d_pS, interp2d_pT;
 
         MultipoleInterpolation interp1d_pL_ell{NELL_PL_ELL};
+        /* Coefficients of mu^2n: P_L(k, mu) = sum_n Q_n(k) mu^2n, where
+           Q_n = sum_{ell >= n} L_{2ell, 2n} P_2ell. Only with Yamamoto. */
+        MultipoleInterpolation interp1d_pL_mu2n{NELL_PL_ELL};
+        yama::YamamotoBianchiTerms yamamoto_terms{NELL_PL_ELL};
         /* This function reads following keys from config file:
         b_F: double
         alpha_F (double): Redshift growth power of b_F.

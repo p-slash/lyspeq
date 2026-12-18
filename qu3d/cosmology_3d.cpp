@@ -6,6 +6,7 @@
 #include <gsl/gsl_integration.h>
 
 #include "qu3d/cosmology_3d.hpp"
+#include "qu3d/yamamoto_bianchi.hpp"
 #include "io/io_helper_functions.hpp"
 #include "mathtools/interpolation.hpp"
 #include "qu3d/ps2cf_2d.hpp"
@@ -369,6 +370,17 @@ void ArinyoP3DModel::_constructLargeScale(bool use_yamamoto) {
                 p3d_l[i] = sum * (4 * l + 1) * exp(-k_rL * k_rL);
             }
             interp1d_pL_ell.setInterpEll(l, LNKMIN, dlnk, NLNK, p3d_l);
+        }
+
+        for (int n = 0; n < NELL_PL_ELL; ++n) {
+            std::fill_n(p3d_l, NLNK, 0);
+            for (int l = n; l < NELL_PL_ELL; ++l) {
+                const double c = yama::legendreCoef(2 * l, 2 * n);
+                const double *pl = interp1d_pL_ell[l]->get();
+                for (int i = 0; i < NLNK; ++i)
+                    p3d_l[i] += c * pl[i];
+            }
+            interp1d_pL_mu2n.setInterpEll(n, LNKMIN, dlnk, NLNK, p3d_l);
         }
         interp2d_pL = interp1d_pL_ell.toDiscreteLogInterpolation2D(LNKMIN, dlnk, NLNK);
     }

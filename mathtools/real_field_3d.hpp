@@ -1,6 +1,7 @@
 #ifndef REALFIELD_3D_H
 #define REALFIELD_3D_H
 
+#include <array>
 #include <complex>
 #include <memory>
 #include <vector>
@@ -166,19 +167,21 @@ public:
         fftw_execute(p_k2x);
     }
 
-    void convolvePell(
-            const DiscreteCubicInterpolation1D *Pell,
+    /* field_k *= invtotalvol * coeff * khat^p * Pn(k), where Pn is
+       interpolated in ln k. p[0] + p[1] + p[2] must be even, so that the
+       multiplier is even in k and field_k stays Hermitian. The k = 0 mode is
+       set to zero. */
+    void multiplyPellK(
+            const DiscreteCubicInterpolation1D *Pn,
             const std::array<int, 3> &p, double coeff,
             bool predeconvolve=false
     ) {
         const float ln2_half = 0.5 * log(2.0);
-        static auto kz_power = std::make_unique<double[]>(ngrid_kz);
         const int half_p_sum = (p[0] + p[1] + p[2]) / 2;
+        std::vector<double> kz_power(ngrid_kz);
 
         for (size_t k = 0; k < ngrid_kz; ++k)
             kz_power[k] = invtotalvol * coeff * fast_pow(k * k_fund[2], p[2]);
-
-        fftw_execute(p_x2k);
 
         if (predeconvolve)  sharpen2();
 
@@ -197,10 +200,30 @@ public:
                              kt = kz * kz + kperp2;
                 double hat = kxy_pow * kz_power[k] / fast_pow(kt, half_p_sum);
                 double lnk = ln2_half * fastlog2(kt);
-                field_k[k + ngrid_kz * ij] *= hat * Pell->evaluate(lnk);
+                field_k[k + ngrid_kz * ij] *= hat * Pn->evaluate(lnk);
             }
         }
+    }
+
+    void convolvePell(
+            const DiscreteCubicInterpolation1D *Pn,
+            const std::array<int, 3> &p, double coeff,
+            bool predeconvolve=false
+    ) {
+        fftw_execute(p_x2k);
+        multiplyPellK(Pn, p, coeff, predeconvolve);
         fftw_execute(p_k2x);
+    }
+
+    /* k-space helpers. other must have the same grid. */
+    void copyFieldK(const RealField3D &other) {
+        std::copy_n(other.field_k.get(), size_complex, field_k.get());
+    }
+
+    void addFieldK(const RealField3D &other) {
+        #pragma omp parallel for
+        for (size_t i = 0; i < size_complex; ++i)
+            field_k[i] += other.field_k[i];
     }
 
     template<class T1, class T2>
