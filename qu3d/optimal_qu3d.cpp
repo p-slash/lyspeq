@@ -879,8 +879,6 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     #endif
     if (use_yamamoto) {
         yamamoto = std::make_unique<yama::YamamotoBianchiTerms>(bins::NUMBER_OF_MULTIPOLES);
-        /* Fix is needed for multMeshCompYamamoto when 
-        bins::NUMBER_OF_MULTIPOLES < ArinyoP3DModel::NELL_PL_ELL=3 */
         LOG::LOGGER.STD("Using Yamamoto derivatives on the mesh. "
                         "Number of FFTs: %d\n", yamamoto->getNumFfts());
     }
