@@ -7,6 +7,7 @@
 
 #include "qu3d/cosmology_3d.hpp"
 #include "io/io_helper_functions.hpp"
+#include "io/logger.hpp"
 #include "mathtools/interpolation.hpp"
 #include "qu3d/ps2cf_2d.hpp"
 #include "core/omp_manager.hpp"
@@ -257,7 +258,7 @@ const std::unordered_map<std::string, double> metal_line_map ({
     {"b_SiII-1193", 1193.28}, {"b_SiII-1260", 1260.42},
 });
 
-ArinyoP3DModel::ArinyoP3DModel(ConfigFile &config) : _varlss(0) {
+ArinyoP3DModel::ArinyoP3DModel(ConfigFile &config) {
     config.addDefaults(arinyo_default_parameters);
     config.addDefaults(metals_default_parameters);
     config.addDefaults(other_settings_default_parameters);
@@ -318,9 +319,10 @@ ArinyoP3DModel::ArinyoP3DModel(ConfigFile &config) : _varlss(0) {
 }
 
 
-void ArinyoP3DModel::construct() {
+void ArinyoP3DModel::construct(bool use_yamamoto) {
     _construcP1D();
-    _cacheInterp2D();
+    _constructLargeScale(use_yamamoto);
+    _constructTotalSmall2Ds();
     _getCorrFunc2dS();
     _getCorrFunc1dL();
     _calcMultipoles();
@@ -339,104 +341,161 @@ double ArinyoP3DModel::getSpectroWindow2(double kz) const {
 }
 
 
-void ArinyoP3DModel::calcVarLss(bool pp_enabled) {
-    constexpr int nlnk = 32*188/*=6016*/;
-    const double dlnk = (LNKMAX - LNKMIN) / (nlnk - 1);
-    double powers_kperp[nlnk];
+void ArinyoP3DModel::_constructLargeScale(bool use_yamamoto) {
+    constexpr int NLNK = 2048;
+    const double dlnk = (LNKMAX - LNKMIN) / (NLNK - 1);
 
-    std::function<double(double)> eval_ls_supp;
-    if (pp_enabled)
-        eval_ls_supp = [](double k) { return 1; };
-    else {
-        double rl = rscale_long;
-        eval_ls_supp = [rl](double k) {
-            double k_rL = k * rl;
-            k_rL *= -k_rL;
-            return exp(k_rL);
+    if (use_yamamoto) {
+        constexpr int N = 100;
+        double xi[N], wi[N], pell[N];
+        double p3d_l[NLNK];
+
+        gsl_integration_glfixed_table *t = 
+            gsl_integration_glfixed_table_alloc(N);
+        for (size_t i = 0; i < N; ++i)
+            gsl_integration_glfixed_point(0, 1, i, &xi[i], &wi[i], t);
+        gsl_integration_glfixed_table_free(t);
+
+        /* f(k, mu) -> Legendre multipoles (out_ell) -> mu^2n coefficients
+           (out_mu2n). Truncation at ell < NELL_PL_ELL is the least-squares
+           fit in mu. */
+        auto project = [&](
+                const std::function<double(double, double)> &f,
+                MultipoleInterpolation &out_ell, MultipoleInterpolation &out_mu2n
+        ) {
+            for (int l = 0; l < NELL_PL_ELL; ++l) {
+                for (size_t i = 0; i < N; ++i)
+                    pell[i] = wi[i] * legendre(2 * l, xi[i]);
+                #pragma omp parallel for
+                for (int i = 0; i < NLNK; ++i) {
+                    double k = exp(LNKMIN + i * dlnk);
+                    double sum = 0;
+                    for (size_t j = 0; j < N; ++j)
+                        sum += pell[j] * f(k, xi[j]);
+                    p3d_l[i] = sum * (4 * l + 1);
+                }
+                out_ell.setInterpEll(l, LNKMIN, dlnk, NLNK, p3d_l);
+            }
+
+            for (int n = 0; n < NELL_PL_ELL; ++n) {
+                std::fill_n(p3d_l, NLNK, 0);
+                for (int l = n; l < NELL_PL_ELL; ++l) {
+                    const double c = yama::legendreCoef(2 * l, 2 * n);
+                    const double *pl = out_ell[l]->get();
+                    for (int i = 0; i < NLNK; ++i)
+                        p3d_l[i] += c * pl[i];
+                }
+                out_mu2n.setInterpEll(n, LNKMIN, dlnk, NLNK, p3d_l);
+            }
         };
-    }
 
-    #pragma omp parallel for
-    for (int i = 0; i < nlnk; ++i) {
-        double powers_kz[nlnk];
-        double kperp2 = exp(LNKMIN + i * dlnk);
-        kperp2 *= kperp2;
-        for (int j = 0; j < nlnk; ++j) {
-            double kz = exp(LNKMIN + j * dlnk), k = sqrt(kperp2 + kz * kz);
-            powers_kz[j] = kz * evalExplicit(k, kz);
-            powers_kz[j] *= eval_ls_supp(k);
+        project(
+            [this](double k, double mu) {
+                double k_rL = k * rscale_long;
+                return evalExplicit(k, k * mu) * exp(-k_rL * k_rL);
+            },
+            interp1d_pL_ell, interp1d_pL_mu2n
+        );
+        interp2d_pL = interp1d_pL_ell.toDiscreteLogInterpolation2D(LNKMIN, dlnk, NLNK);
+
+        MultipoleInterpolation temp_sqrt_ell(NELL_PL_ELL);
+        project(
+            [this](double k, double mu) {
+                double k_rL = k * rscale_long;
+                return sqrt(std::max(0.0, evalExplicit(k, k * mu)))
+                       * exp(-0.5 * k_rL * k_rL);
+            },
+            temp_sqrt_ell, interp1d_sqrtpL_mu2n
+        );
+
+        /* Fit quality of sqrt where exp(-k^2 R_L^2) > 1e-6 */
+        _sqrt_pL_fit_err = 0;
+        const double kmax_fit = sqrt(-log(1e-6)) / rscale_long;
+        for (int i = 0; i < NLNK; ++i) {
+            double k = exp(LNKMIN + i * dlnk), k_rL = k * rscale_long;
+            if (k > kmax_fit)  break;
+            double pmax = 0, err = 0;
+            for (size_t j = 0; j < N; ++j) {
+                double p = evalExplicit(k, k * xi[j]) * exp(-k_rL * k_rL),
+                       s = 0, mu2n = 1;
+                for (int n = 0; n < NELL_PL_ELL; ++n) {
+                    s += interp1d_sqrtpL_mu2n[n]->get()[i] * mu2n;
+                    mu2n *= xi[j] * xi[j];
+                }
+                pmax = std::max(pmax, fabs(p));
+                err = std::max(err, fabs(s * s - p));
+            }
+            if (pmax > 0)
+                _sqrt_pL_fit_err = std::max(_sqrt_pL_fit_err, err / pmax);
         }
-
-        powers_kperp[i] = kperp2 * trapz(powers_kz, nlnk, dlnk);
+        LOG::LOGGER.STD(
+            "Yamamoto mocks: max relative error of sqrt(P_L) mu^2 fit is %.2e.\n",
+            _sqrt_pL_fit_err);
     }
+    else {
+        auto PL = std::make_unique<double[]>(NLNK * NLNK);
+        /* Large-scale 2D */
+        #pragma omp parallel for
+        for (int iperp = 0; iperp < NLNK; ++iperp) {
+            double kperp = exp(LNKMIN + iperp * dlnk);
 
-    _varlss = trapz(powers_kperp, nlnk, dlnk) / TWO_PI2;
+            for (int iz = 0; iz < NLNK; ++iz) {
+                double kz = exp(LNKMIN + iz * dlnk),
+                       k = sqrt(kperp * kperp + kz * kz),
+                       k_rL = k * rscale_long;
+                PL[iz + NLNK * iperp] = evalExplicit(k, kz) * exp(-k_rL * k_rL);
+            }
+        }
+        interp2d_pL.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, PL.get(), NLNK, NLNK);
+
+        #pragma omp parallel for
+        for (int i = 0; i < NLNK; ++i) {
+            double k = exp(LNKMIN + i * dlnk), k_rL = k * rscale_long;
+            k_rL = exp(-k_rL * k_rL);
+
+            double pperp = evalExplicit(k, 0), pz = evalExplicit(k, k);
+            /* Large-scale 1D */
+            PL[i] = pperp * k_rL;
+            PL[i + NLNK] = pz * k_rL;
+        }
+        interp2d_pL.setInterpX(LNKMIN, dlnk, NLNK, PL.get());
+        interp2d_pL.setInterpY(LNKMIN, dlnk, NLNK, PL.get() + NLNK);
+    }
 }
 
-
-void ArinyoP3DModel::_cacheInterp2D() {
-    constexpr int N = 1024;
+void ArinyoP3DModel::_constructTotalSmall2Ds() {
+    constexpr int N = 2048;
     const double dlnk = (LNKMAX - LNKMIN) / (N - 1);
-    auto lnP_L = std::make_unique<double[]>(N * N),
-         lnP_S = std::make_unique<double[]>(N * N),
-         lnP_T = std::make_unique<double[]>(N * N);
+    auto PT = std::make_unique<double[]>(N * N),
+         PS = std::make_unique<double[]>(N * N);
 
-    /* Large-scale and small-scale 2Ds */
+    /* Total 2Ds */
     #pragma omp parallel for
     for (int iperp = 0; iperp < N; ++iperp) {
         double kperp = exp(LNKMIN + iperp * dlnk);
 
         for (int iz = 0; iz < N; ++iz) {
             double kz = exp(LNKMIN + iz * dlnk),
-                   k = sqrt(kperp * kperp + kz * kz),
-                   k_rL = k * rscale_long;
-
-            double ptot = log(evalExplicit(k, kz) + SAFE_ZERO);
-
-            /* Large-scale 2D */
-            k_rL *= -k_rL;
-            lnP_L[iz + N * iperp] = ptot + k_rL;
-            /* Small-scale 2D */
-            k_rL = log(1.0 - exp(k_rL) + SAFE_ZERO);
-            lnP_S[iz + N * iperp] = ptot + k_rL;
-            /* Total 2D */
-            lnP_T[iz + N * iperp] = ptot;
+                   k = sqrt(kperp * kperp + kz * kz);
+            PT[iz + N * iperp] = evalExplicit(k, kz);
+            PS[iz + N * iperp] = PT[iz + N * iperp] - interp2d_pL.evaluate(kperp, kz);
         }
     }
+    interp2d_pT.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, PT.get(), N, N);
+    interp2d_pS.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, PS.get(), N, N);
 
-    interp2d_pL.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, lnP_L.get(), N, N);
-    interp2d_pS.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, lnP_S.get(), N, N);
-    interp2d_pT.setInterp2D(LNKMIN, dlnk, LNKMIN, dlnk, lnP_T.get(), N, N);
-
-    /* Large-scale and small-scale 1Ds */
     #pragma omp parallel for
     for (int i = 0; i < N; ++i) {
-        double k = exp(LNKMIN + i * dlnk), k_rL = k * rscale_long;
-        k_rL *= -k_rL;
-
-        double pperp = log(evalExplicit(k, 0) + SAFE_ZERO),
-               pz = log(evalExplicit(k, k) + SAFE_ZERO);
-
-        /* Large-scale 1D */
-        lnP_L[i] = pperp + k_rL;
-        lnP_L[i + N] = pz + k_rL;
-
-        /* Small-scale 1D */
-        k_rL = log(1.0 - exp(k_rL) + SAFE_ZERO);
-        lnP_L[i + 2 * N] = pperp + k_rL;
-        lnP_L[i + 3 * N] = pz + k_rL;
-
-        /* Total 1D */
-        lnP_L[i + 4 * N] = pperp;
-        lnP_L[i + 5 * N] = pz;
+        double k = exp(LNKMIN + i * dlnk);
+        PT[i] = evalExplicit(k, 0);
+        PT[i + N] = evalExplicit(k, k);
+        PS[i] = PT[i] - interp2d_pL.evaluate(k, 0);
+        PS[i + N] = PT[i + N] - interp2d_pL.evaluate(k, k);
     }
-
-    interp2d_pL.setInterpX(LNKMIN, dlnk, N, lnP_L.get());
-    interp2d_pL.setInterpY(LNKMIN, dlnk, N, lnP_L.get() + N);
-    interp2d_pS.setInterpX(LNKMIN, dlnk, N, lnP_L.get() + 2 * N);
-    interp2d_pS.setInterpY(LNKMIN, dlnk, N, lnP_L.get() + 3 * N);
-    interp2d_pT.setInterpX(LNKMIN, dlnk, N, lnP_L.get() + 4 * N);
-    interp2d_pT.setInterpY(LNKMIN, dlnk, N, lnP_L.get() + 5 * N);
+    interp2d_pT.setInterpX(LNKMIN, dlnk, N, PT.get());
+    interp2d_pT.setInterpY(LNKMIN, dlnk, N, PT.get() + N);
+    interp2d_pS.setInterpX(LNKMIN, dlnk, N, PS.get());
+    interp2d_pS.setInterpY(LNKMIN, dlnk, N, PS.get() + N);
 }
 
 
@@ -508,17 +567,11 @@ void ArinyoP3DModel::_getCorrFunc2dS() {
     const double *kperparr = hankel.getKperp(), *kzarr = hankel.getKz();
 
     #pragma omp parallel for
-    for (int iperp = 0; iperp < Nhankel; ++iperp) {
-        double kperp2 = kperparr[iperp] * kperparr[iperp];
-
-        for (int iz = 0; iz < Nhankel; ++iz) {
-            double k = sqrt(kperp2 + kzarr[iz] * kzarr[iz]),
-                   k_rL = k * rscale_long;
-            psarr[iz + Nhankel * iperp] = evalExplicit(k, kzarr[iz])
-                                          * (1.0 - exp(-k_rL * k_rL));
-        }
-    }
-
+    for (int iperp = 0; iperp < Nhankel; ++iperp)
+        for (int iz = 0; iz < Nhankel; ++iz)
+            psarr[iz + Nhankel * iperp] = 
+                interp2d_pS.evaluate(kperparr[iperp], kzarr[iz]);
+    // evaluate(kperp, k * k_fund[2])
     #ifndef NUSE_LOGR_INTERP
         interp2d_cfS = hankel.transform<INTERP_COSMO_2D>(
             psarr.get(), ltrunc, ltrunc, 0, true);
@@ -557,26 +610,31 @@ void ArinyoP3DModel::_getCorrFunc1dL() {
 
 
 void ArinyoP3DModel::_calcMultipoles() {
-    constexpr int nmu = 501;
-    constexpr double dmu = 1.0 / (nmu - 1), dlnk = 0.02;
+    constexpr int N = 100;
+    constexpr double dlnk = 0.02;
     const int nlnk = ceil((LNKMAX - LNKMIN) / dlnk);
+
+    double xi[N], wi[N], pell[N];
     double p3d_l[nlnk];
 
+    gsl_integration_glfixed_table *t = gsl_integration_glfixed_table_alloc(N);
+    for (size_t i = 0; i < N; ++i)
+        gsl_integration_glfixed_point(0, 1, i, &xi[i], &wi[i], t);
+    gsl_integration_glfixed_table_free(t);
+
     for (int l = 0; l < p3d_ell_T.getNell(); ++l) {
+        for (size_t i = 0; i < N; ++i)
+            pell[i] = wi[i] * legendre(2 * l, xi[i]);
         #pragma omp parallel for
         for (int i = 0; i < nlnk; ++i) {
-            double p3d_l_integrand[nmu];
             double k = exp(LNKMIN + i * dlnk);
-
-            for (int j = 0; j < nmu; ++j) {
-                double mu = j * dmu;
-
-                p3d_l_integrand[j] = legendre(2 * l, mu) * evalExplicit(k, k * mu);
+            double sum = 0;
+            for (size_t j = 0; j < N; ++j) {
+                double f = evalExplicit(k, k * xi[j]);
+                sum += pell[j] * f;
             }
-
-            p3d_l[i] = trapz(p3d_l_integrand, nmu, dmu) * (4 * l + 1);
+            p3d_l[i] = sum * (4 * l + 1);
         }
-
         p3d_ell_T.setInterpEll(l, LNKMIN, dlnk, nlnk, p3d_l);
     }
 

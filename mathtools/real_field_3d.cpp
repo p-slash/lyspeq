@@ -6,7 +6,6 @@
 #include <cassert>
 
 const double MY_PI = 3.14159265358979323846;
-const double H_NYQ_1 = 0.75, H_NYQ_2 = 0.90;
 #define A_LANCZOS 3
 
 inline double sinc(double x) {
@@ -34,7 +33,7 @@ double _hanning(double x, double x1, double x2) {
 
 double getApodizedInverseInterpolationKernel(double k, double a, int p=2) {
     double window = sinc(k * a / 2.0), knyq = MY_PI / a,
-           hann = _hanning(k, knyq * H_NYQ_1, knyq * H_NYQ_2);
+           hann = _hanning(k, knyq * RealField3D::H_NYQ_1, knyq * RealField3D::H_NYQ_2);
     window = (pow(window, -p) - 1.0) * hann + 1.0;
     return window;
 }

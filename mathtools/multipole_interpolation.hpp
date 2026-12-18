@@ -17,6 +17,10 @@ public:
 
     MultipoleInterpolation(int num_ls=MultipoleInterpolation::MAX_NUM_L)
     : Nell(num_ls) { assert(Nell <= MAX_NUM_L); };
+    const DiscreteCubicInterpolation1D* operator[](std::size_t index) const {
+        assert(index < Nell);
+        return interp_ls[index].get();
+    }
 
     const int getNell() const { return Nell; }
 

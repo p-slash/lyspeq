@@ -11,12 +11,6 @@
 #define TO_STRING(x) AUX_STR(x)
 std::string SRCDIR = TO_STRING(SRCDIR_M);
 
-bool isClose(double a, double b, double relerr, double abserr)
-{
-    double mag = std::max(fabs(a),fabs(b));
-    return fabs(a-b) < (abserr + relerr * mag);
-}
-
 bool allClose(
         const double *a, const double *b, int size,
         double relerr, double abserr

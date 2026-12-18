@@ -178,6 +178,7 @@ public:
     void multiplyCovSmallSqrt();
     void multiplyCovSmallSqrtPade();
     void replaceDeltasWithGaussianField();
+    void addYamamotoGaussianMesh();
     void replaceDeltasWithHighResGaussianField();
     void estimateNoiseBiasMc();
     void estimateTotalBiasMc();
@@ -208,6 +209,7 @@ public:
 
     // These are in original source file
     void multMeshComp();
+    void multMeshCompYamamoto();
     void multParticleComp(bool neighbors_only=false);
     // from mesh_rnd to *truth
     void multDerivMatrixVec(int i);
@@ -226,14 +228,6 @@ public:
     void multiplyDerivVectorsMeshYamamoto(double *lout);
     void subtractDerivBD(double *mesh_estimate);
 
-    /* Reverse interopates qso->in onto the mesh */
-    void reverseInterpolate(RealField3D &m);
-    /* Reverse interopates qso->in times G^1/2(z) onto the mesh */
-    void reverseInterpolateZ(RealField3D &m);
-    /* Reverse interopates qso->in x qso->isig onto the mesh */
-    void reverseInterpolateIsig(RealField3D &m);
-    /* Reverse interpolates qso->in times x^alpha (Yamamoto moment a) */
-    void reverseInterpolateLosYamamoto(RealField3D &m, const std::array<int, 3> &powers);
     /* Returns -1 for zero-curvature check */
     double updateY(double residual_norm2, bool check_curvature=false);
     /* Uses qso->y.get() as input to updateYMatrixVectorFunction. 
