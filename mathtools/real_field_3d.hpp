@@ -43,6 +43,7 @@ class RealField3D {
     std::unique_ptr<double[]> _field_x;
     void _setAssignmentWindows();
 public:
+    constexpr static double H_NYQ_1 = 0.90, H_NYQ_2 = 1.00;
     static std::function<double(size_t, size_t)> getNormFunc(
             const RealField3D *mesh, const RealField3D *other=nullptr,
             bool predeconvolve=false

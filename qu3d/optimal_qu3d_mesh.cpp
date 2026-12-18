@@ -74,12 +74,12 @@ void Qu3DEstimator::_setupMesh(double radius, double minboxlength) {
                     mesh.dx[0], mesh.dx[1], mesh.dx[2]);
     bool kNyquist_ok = true;
     for (int a = 0; a < 3; ++a) {
-        double kNyquist = 0.75 * MY_PI / mesh.dx[a];
+        double kNyquist = RealField3D::H_NYQ_1 * MY_PI / mesh.dx[a];
         if (kNyquist < KMAX_EDGE) {
             LOG::LOGGER.STD(
-                "0.75 Nyquist frequency (%.3f) < KMAX_EDGE (%.3f) in %c-axis. "
+                "%.2f Nyquist frequency (%.3f) < KMAX_EDGE (%.3f) in %c-axis. "
                 "Increase NGRID_%c or decrease KMAX_EDGE.\n",
-                kNyquist, KMAX_EDGE, 'x' + a, 'X' + a);
+                RealField3D::H_NYQ_1, kNyquist, KMAX_EDGE, 'x' + a, 'X' + a);
             kNyquist_ok = false;
         }
     }
