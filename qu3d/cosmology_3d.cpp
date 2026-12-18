@@ -393,16 +393,19 @@ void ArinyoP3DModel::_constructLargeScale(bool use_yamamoto) {
                 double k_rL = k * rscale_long;
                 return evalExplicit(k, k * mu) * exp(-k_rL * k_rL);
             },
-            interp1d_pL_ell, interp1d_pL_mu2n);
+            interp1d_pL_ell, interp1d_pL_mu2n
+        );
+        interp2d_pL = interp1d_pL_ell.toDiscreteLogInterpolation2D(LNKMIN, dlnk, NLNK);
 
-        MultipoleInterpolation sqrt_ell(NELL_PL_ELL);
+        MultipoleInterpolation temp_sqrt_ell(NELL_PL_ELL);
         project(
             [this](double k, double mu) {
                 double k_rL = k * rscale_long;
                 return sqrt(std::max(0.0, evalExplicit(k, k * mu)))
                        * exp(-0.5 * k_rL * k_rL);
             },
-            sqrt_ell, interp1d_sqrtpL_mu2n);
+            temp_sqrt_ell, interp1d_sqrtpL_mu2n
+        );
 
         /* Fit quality of sqrt where exp(-k^2 R_L^2) > 1e-6 */
         _sqrt_pL_fit_err = 0;
@@ -424,7 +427,9 @@ void ArinyoP3DModel::_constructLargeScale(bool use_yamamoto) {
             if (pmax > 0)
                 _sqrt_pL_fit_err = std::max(_sqrt_pL_fit_err, err / pmax);
         }
-        interp2d_pL = interp1d_pL_ell.toDiscreteLogInterpolation2D(LNKMIN, dlnk, NLNK);
+        LOG::LOGGER.STD(
+            "Yamamoto mocks: max relative error of sqrt(P_L) mu^2 fit is %.2e.\n",
+            _sqrt_pL_fit_err);
     }
     else {
         auto PL = std::make_unique<double[]>(NLNK * NLNK);

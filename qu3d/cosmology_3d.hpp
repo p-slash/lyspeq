@@ -132,6 +132,9 @@ namespace fidcosmo {
         double _D_pivot, _z1_pivot, _sigma_mpc, _deltar_mpc;
         double b_F, alpha_F, beta_F, k_p, q_1, a_nu, b_nu, k_nu, rscale_long, rmax;
         double b_HCD, beta_HCD, L_HCD, beta_metal, sigma_v;
+        /* _sqrt_pL_fit_err : max |(sum_n R_n mu^2n)^2 - P_L| / max_mu P_L
+           over k, mu (Yamamoto) 
+         */
         double KMAX_HALO, _sqrt_pL_fit_err = 0;
 
         std::vector<std::pair<double, double>> b_dr_pair_metals;
@@ -242,8 +245,6 @@ namespace fidcosmo {
         double getVar1dS() const { return interp1d_cfS->get()[0]; }
         double getVar1dT() const { return interp1d_cfT->get()[0]; }
         double getVar1dL() const { return interp1d_cfL->get()[0]; }
-        /* max |(sum_n R_n mu^2n)^2 - P_L| / max_mu P_L over k, mu (Yamamoto) */
-        double getSqrtPLFitError() const { return _sqrt_pL_fit_err; }
 
         #ifndef NUSE_LOGR_INTERP
             double evalCorrFunc2dS(float rperp, float rz) const {

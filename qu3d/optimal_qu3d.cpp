@@ -887,10 +887,6 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     LOG::LOGGER.STD(
         "Var1dT: %.3e. Var1dS: %.3e. Var1dL: %.3e.\n",
         p3d_model->getVar1dT(), p3d_model->getVar1dS(), p3d_model->getVar1dL());
-    if (use_yamamoto)
-        LOG::LOGGER.STD(
-            "Yamamoto mocks: max relative error of sqrt(P_L) mu^2 fit is %.2e.\n",
-            p3d_model->getSqrtPLFitError());
     logPmodel();
 
     _openResultsFile();
