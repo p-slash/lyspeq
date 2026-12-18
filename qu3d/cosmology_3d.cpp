@@ -6,7 +6,6 @@
 #include <gsl/gsl_integration.h>
 
 #include "qu3d/cosmology_3d.hpp"
-#include "qu3d/yamamoto_bianchi.hpp"
 #include "io/io_helper_functions.hpp"
 #include "mathtools/interpolation.hpp"
 #include "qu3d/ps2cf_2d.hpp"

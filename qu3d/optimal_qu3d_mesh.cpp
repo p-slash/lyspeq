@@ -132,8 +132,9 @@ void Qu3DEstimator::multMeshCompYamamoto() {
        term is the same in both.
        mesh_ya keeps FFT[f] for A^T, then accumulates A in k-space. */
     double t1 = mytime::timer.getTime(), t2 = 0, t_interp = 0;
+    int n_interp = 0;
     const MultipoleInterpolation &Qn = p3d_model->interp1d_pL_mu2n;
-    const int Nn = Qn.getNell();
+    const int NellYama = Qn.getNell();
 
     #pragma omp parallel for
     for (auto &qso : quasars)
@@ -143,14 +144,14 @@ void Qu3DEstimator::multMeshCompYamamoto() {
     mesh_ya.rawFftX2K();  // FFT[f]
 
     /* A^T / 2 for n > 0 */
-    for (int n = 1; n < Nn; ++n) {
-        const auto powers = yama::getPowers(2 * n);
-        const auto coeffs = yama::getMultinomialCoeffs(powers);
+    for (int n = 1; n < NellYama; ++n) {
+        const yama::Terms &terms = p3d_model->yamamoto_terms.getTerms(n);
 
-        for (size_t t = 0; t < powers.size(); ++t) {
-            const std::array<int, 3> &p = powers[t];
+        for (size_t t = 0; t < terms.powers.size(); ++t) {
+            const std::array<int, 3> &p = terms.powers[t];
+            const double coeff = 0.5 * terms.multinomialCoeffs[t];
             mesh.copyFieldK(mesh_ya);
-            mesh.multiplyPellK(Qn[n], p, 0.5 * coeffs[t], predeconvolve_cic_window);
+            mesh.multiplyPellK(Qn[n], p, coeff, predeconvolve_cic_window);
             mesh.rawFftK2X();
 
             double dt = mytime::timer.getTime();
@@ -161,6 +162,7 @@ void Qu3DEstimator::multMeshCompYamamoto() {
                     qso->out[i] += w * mesh.forwardInterpolate(qso->r.get() + 3 * i);
             }
             t_interp += mytime::timer.getTime() - dt;
+            ++n_interp;
         }
     }
 
@@ -168,12 +170,12 @@ void Qu3DEstimator::multMeshCompYamamoto() {
     mesh_ya.multiplyPellK(Qn[0], {0, 0, 0}, 1.0, predeconvolve_cic_window);
 
     /* A / 2 for n > 0 */
-    for (int n = 1; n < Nn; ++n) {
-        const auto powers = yama::getPowers(2 * n);
-        const auto coeffs = yama::getMultinomialCoeffs(powers);
+    for (int n = 1; n < NellYama; ++n) {
+        const yama::Terms &terms = p3d_model->yamamoto_terms.getTerms(n);
 
-        for (size_t t = 0; t < powers.size(); ++t) {
-            const std::array<int, 3> &p = powers[t];
+        for (size_t t = 0; t < terms.powers.size(); ++t) {
+            const std::array<int, 3> &p = terms.powers[t];
+            const double coeff = 0.5 * terms.multinomialCoeffs[t];
             _reverseInterpolate(
                 mesh, quasars,
                 [&p](const CosmicQuasar *qso) {
@@ -185,7 +187,7 @@ void Qu3DEstimator::multMeshCompYamamoto() {
                 }
             );
             mesh.rawFftX2K();
-            mesh.multiplyPellK(Qn[n], p, 0.5 * coeffs[t], predeconvolve_cic_window);
+            mesh.multiplyPellK(Qn[n], p, coeff, predeconvolve_cic_window);
             mesh_ya.addFieldK(mesh);
         }
     }
@@ -198,7 +200,7 @@ void Qu3DEstimator::multMeshCompYamamoto() {
 
     t2 = mytime::timer.getTime();
     t_interp += t2 - dt;
-    ++timings["interp"].first;
+    timings["interp"].first += n_interp + 1;
     timings["interp"].second += t_interp;
 
     if (verbose)

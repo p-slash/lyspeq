@@ -12,6 +12,7 @@
 #include "mathtools/multipole_interpolation.hpp"
 #include "mathtools/mathutils.hpp"
 #include "io/config_file.hpp"
+#include "qu3d/yamamoto_bianchi.hpp"
 #include "qu3d/qu3d_file.hpp"
 #include "qu3d/radial_deriv_table.hpp"
 

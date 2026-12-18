@@ -205,16 +205,6 @@ public:
         }
     }
 
-    void convolvePell(
-            const DiscreteCubicInterpolation1D *Pn,
-            const std::array<int, 3> &p, double coeff,
-            bool predeconvolve=false
-    ) {
-        fftw_execute(p_x2k);
-        multiplyPellK(Pn, p, coeff, predeconvolve);
-        fftw_execute(p_k2x);
-    }
-
     /* k-space helpers. other must have the same grid. */
     void copyFieldK(const RealField3D &other) {
         std::copy_n(other.field_k.get(), size_complex, field_k.get());
