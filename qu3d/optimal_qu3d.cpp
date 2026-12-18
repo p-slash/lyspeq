@@ -563,7 +563,8 @@ void Qu3DEstimator::_findNeighbors() {
 
         grid.forEachNear(pts[i], [&](int j) {
             const CosmicQuasar *q = quasars[j].get();
-            if (q->qFile->id >= id)  return;
+            // if (q->qFile->id >= id)  return;
+            // Neighbors should be symmetric CGD even though inefficient
             ++num_candidates;
             if (qso->isNeighbor(q, radius2, effective_chi))
                 nbrs.push_back(q);
@@ -878,6 +879,8 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     #endif
     if (use_yamamoto) {
         yamamoto = std::make_unique<yama::YamamotoBianchiTerms>(bins::NUMBER_OF_MULTIPOLES);
+        /* Fix is needed for multMeshCompYamamoto when 
+        bins::NUMBER_OF_MULTIPOLES < ArinyoP3DModel::NELL_PL_ELL=3 */
         LOG::LOGGER.STD("Using Yamamoto derivatives on the mesh. "
                         "Number of FFTs: %d\n", yamamoto->getNumFfts());
     }

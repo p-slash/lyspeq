@@ -739,7 +739,7 @@ public:
             setCrossCov(q, p3d_model, radial, ccov);
             int M = q->N;
 
-            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
+            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
                         ccov, M, q->in_isig, 1, 1.0, out, 1);
         }
     }
@@ -755,7 +755,7 @@ public:
             setCrossCov(q, p3d_model, radial, ccov);
             int M = q->N;
 
-            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
+            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
                         ccov, M, q->in_isig, 1, 1.0, out, 1);
         }
     }
@@ -768,8 +768,8 @@ public:
         const int Ntotal = T.ntotal();
         const int Nell = T.nell();
         const int Nr = T.nodes();
-        // Factor 2 accounts for the symmetric (q, this) pairs.
-        constexpr double norm = 2.0 / (2.0 * MY_PI * MY_PI);
+        // Factor 2 would account for the symmetric (q, this) pairs.
+        constexpr double norm = 1.0 / (2.0 * MY_PI * MY_PI);
         const float rmax = p3d_model->getRmax();
 
         // Pairs are histogrammed in r (with interpolation weights) per
