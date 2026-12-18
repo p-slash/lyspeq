@@ -207,7 +207,10 @@ public:
 
     /* k-space helpers. other must have the same grid. */
     void copyFieldK(const RealField3D &other) {
-        std::copy_n(other.field_k.get(), size_complex, field_k.get());
+        #pragma omp parallel for
+        for (size_t ij = 0; ij < ngrid_xy; ++ij)
+            std::copy_n(other.field_k.get() + ngrid_kz * ij, ngrid_kz,
+                        field_k.get() + ngrid_kz * ij);
     }
 
     void addFieldK(const RealField3D &other) {
