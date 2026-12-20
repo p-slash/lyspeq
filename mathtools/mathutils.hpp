@@ -1,6 +1,8 @@
 #ifndef MATHUTILS_H
 #define MATHUTILS_H
+#include <cmath>
 #include <cstdint>
+#include <cassert>
 static inline double kahansum(const double *x, int N) {
     double sum = 0.0, c = 0.0;
     for (int i = 0; i < N; ++i) {
@@ -28,6 +30,7 @@ bool isClose(double a, double b, double relerr=1e-5, double abserr=1e-8) {
 }
 
 
+using LegFunc = double(*)(double);
 static inline double legendre0(double x) { return 1.0; }
 static inline double legendre1(double x) { return x; }
 static inline double legendre2(double x) { return (1.5 * x * x - 0.5); }
@@ -55,6 +58,36 @@ static double legendre(int l, double x) {
                - legendre(l - 2, x) * (1.0 - il);
     }
 }
+
+// A plain function pointer cannot capture l, so generate one wrapper per l.
+#define LEGENDRE_WRAPPER(L) \
+    static double legendre_l##L(double x) { return legendre(L, x); }
+LEGENDRE_WRAPPER(5)
+LEGENDRE_WRAPPER(7)
+LEGENDRE_WRAPPER(8)
+LEGENDRE_WRAPPER(9)
+LEGENDRE_WRAPPER(10)
+LEGENDRE_WRAPPER(11)
+LEGENDRE_WRAPPER(12)
+LEGENDRE_WRAPPER(13)
+LEGENDRE_WRAPPER(14)
+LEGENDRE_WRAPPER(15)
+LEGENDRE_WRAPPER(16)
+#undef LEGENDRE_WRAPPER
+
+#define MAX_LEGENDRE_FUNC_ORDER 16
+static inline LegFunc getLegendreFunc(int l) {
+    static const LegFunc table[MAX_LEGENDRE_FUNC_ORDER + 1] = {
+        legendre0, legendre1, legendre2, legendre3, legendre4, legendre_l5,
+        legendre6, legendre_l7, legendre_l8, legendre_l9, legendre_l10,
+        legendre_l11, legendre_l12, legendre_l13, legendre_l14, legendre_l15,
+        legendre_l16
+    };
+    assert(l >= 0 && l <= MAX_LEGENDRE_FUNC_ORDER);
+    return table[l];
+}
+
+
 
 // template <int Exp>
 // constexpr double fast_pow(double base) {
@@ -145,6 +178,23 @@ static inline float fastlog2 (float x) {
 
     return y - 124.22551499f - 1.498030302f * mx.f
            - 1.72587999f / (0.3520887068f + mx.f);
+}
+
+
+// Approximate 2^p, the inverse of fastlog2. Valid for p < 128; inputs below
+// -126 are clipped to -126.
+static inline float fastexp2 (float p) {
+    float offset = (p < 0) ? 1.0f : 0.0f;
+    float clipp = (p < -126) ? -126.0f : p;
+    int w = clipp;
+    float z = clipp - w + offset;
+    union { uint32_t i; float f; } v = {
+        static_cast<uint32_t>((1 << 23) * (
+            clipp + 121.2740575f + 27.7280233f / (4.84252568f - z)
+            - 1.49012907f * z))
+    };
+
+    return v.f;
 }
 
 

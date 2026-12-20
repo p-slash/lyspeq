@@ -470,15 +470,19 @@ public:
         for (int i = 0; i < N; ++i)
             out[i] = mesh.forwardInterpolate(r.get() + 3 * i);
     }
+    void accMesh2Out(const RealField3D &mesh) {
+        for (int i = 0; i < N; ++i)
+            out[i] += mesh.forwardInterpolate(r.get() + 3 * i);
+    }
 
     void interpMesh2TruthIsig(const RealField3D &mesh) {
         for (int i = 0; i < N; ++i)
             truth[i] = isig[i] * growth[i] * mesh.forwardInterpolate(r.get() + 3 * i);
     }
 
-    void interpAddMesh2TruthIsig(const RealField3D &mesh) {
+    void interpAddMesh2TruthIsig(const RealField3D &mesh, double w=1.0) {
         for (int i = 0; i < N; ++i)
-            truth[i] += isig[i] * growth[i] * mesh.forwardInterpolate(r.get() + 3 * i);
+            truth[i] += w * isig[i] * growth[i] * mesh.forwardInterpolate(r.get() + 3 * i);
     }
 
     /* overwrite qFile->delta */
@@ -735,7 +739,7 @@ public:
             setCrossCov(q, p3d_model, radial, ccov);
             int M = q->N;
 
-            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
+            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
                         ccov, M, q->in_isig, 1, 1.0, out, 1);
         }
     }
@@ -751,7 +755,7 @@ public:
             setCrossCov(q, p3d_model, radial, ccov);
             int M = q->N;
 
-            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 2.0,
+            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
                         ccov, M, q->in_isig, 1, 1.0, out, 1);
         }
     }
@@ -764,8 +768,8 @@ public:
         const int Ntotal = T.ntotal();
         const int Nell = T.nell();
         const int Nr = T.nodes();
-        // Factor 2 accounts for the symmetric (q, this) pairs.
-        constexpr double norm = 2.0 / (2.0 * MY_PI * MY_PI);
+        // Factor 2 would account for the symmetric (q, this) pairs.
+        constexpr double norm = 1.0 / (2.0 * MY_PI * MY_PI);
         const float rmax = p3d_model->getRmax();
 
         // Pairs are histogrammed in r (with interpolation weights) per
@@ -828,6 +832,10 @@ public:
         GL_RMAT.resize(myomp::getMaxNumThreads());
         for (auto it = GL_RMAT.begin(); it != GL_RMAT.end(); ++it)
             *it = std::make_unique<double[]>(size);
+    }
+
+    static double *getCovInOmp() {
+        return GL_CCOV[myomp::getThreadNum()].get();
     }
 
 private:

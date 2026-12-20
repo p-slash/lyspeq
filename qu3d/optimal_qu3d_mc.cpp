@@ -255,12 +255,16 @@ void Qu3DEstimator::replaceDeltasWithGaussianField() {
             }
         }
 
-        mesh.fillRndNormal(rngs);
-        // _measure_print_power(mesh);
-        mesh.convolveSqrtPk(p3d_model->interp2d_pL, predeconvolve_cic_window);
-        #pragma omp parallel for
-        for (auto &qso : quasars)
-            qso->interpAddMesh2TruthIsig(mesh);
+        if (use_yamamoto)
+            addYamamotoGaussianMesh();
+        else {
+            mesh.fillRndNormal(rngs);
+            // _measure_print_power(mesh);
+            mesh.convolveSqrtPk(p3d_model->interp2d_pL, predeconvolve_cic_window);
+            #pragma omp parallel for
+            for (auto &qso : quasars)
+                qso->interpAddMesh2TruthIsig(mesh);
+        }
     }
 
     t2 = mytime::timer.getTime() - t1;
@@ -268,6 +272,41 @@ void Qu3DEstimator::replaceDeltasWithGaussianField() {
     timings["GenGauss"].second += t2;
 
     if (verbose)  LOG::LOGGER.STD("It took %.2f m.\n", t2);
+}
+
+
+void Qu3DEstimator::addYamamotoGaussianMesh() {
+    /* Long-range Gaussian field with the line of sight of each quasar:
+         delta_i = sum_n sum_{|p| = 2n} c_p xhat_i^p IFFT[R_n khat^p W](x_i),
+       where sqrt(P_L(k, mu)) = sum_n R_n(k) mu^2n (interp1d_sqrtpL_mu2n) and
+       W is white noise. The covariance is int S(mu_i) S(mu_j) e^{ik.r}: exact
+       along a sightline, positive semi-definite, and second-order different
+       from (P(mu_i) + P(mu_j)) / 2 of multMeshCompYamamoto across sightlines.
+       Adds isig * growth * delta to truth. mesh_ya keeps W in k-space. */
+    const MultipoleInterpolation &Rn = p3d_model->interp1d_sqrtpL_mu2n;
+    /* convolveSqrtPk normalization: cellvol * invsqrtcellvol * invtotalvol;
+       multiplyPellK already includes invtotalvol. */
+    const double norm = sqrt(mesh_ya.cellvol);
+
+    mesh_ya.fillRndNormal(rngs);
+    mesh_ya.rawFftX2K();
+    if (predeconvolve_cic_window)  mesh_ya.sharpen1();
+
+    for (int n = 0; n < Rn.getNell(); ++n) {
+        const yama::Terms &terms = p3d_model->yamamoto_terms.getTerms(n);
+
+        for (size_t t = 0; t < terms.powers.size(); ++t) {
+            const std::array<int, 3> &p = terms.powers[t];
+            mesh.copyFieldK(mesh_ya);
+            mesh.multiplyPellK(Rn[n], p, norm * terms.multinomialCoeffs[t]);
+            mesh.rawFftK2X();
+
+            #pragma omp parallel for
+            for (auto &qso : quasars)
+                qso->interpAddMesh2TruthIsig(
+                    mesh, yama::getHatWeight(qso->vec.r, p));
+        }
+    }
 }
 
 
@@ -381,7 +420,15 @@ void Qu3DEstimator::estimateTotalBiasDirect() {
             rngs[myomp::getThreadNum()].fillVectorOnes(qso->in, qso->N);
 
         /* (Right hand side) Save this on mesh_rnd */
-        reverseInterpolateZ(mesh_rnd);
+        _reverseInterpolate(
+            mesh_rnd, quasars,
+            [](const CosmicQuasar *qso) {
+                double *vec = CosmicQuasar::getCovInOmp();
+                for (int i = 0; i < qso->N; ++i)
+                    vec[i] = qso->in[i] * qso->growth[i];
+                return vec;
+            }
+        );
         mesh_rnd.rawFftX2K();
         // No need to sharpen for forward and reverse interpolation windows
         // here. They are applied in multiplyDerivVectors.
@@ -720,7 +767,15 @@ void Qu3DEstimator::estimateFisherDirect() {
             rngs[myomp::getThreadNum()].fillVectorOnes(qso->in, qso->N);
 
         /* (Right hand side) Save this on mesh_rnd */
-        reverseInterpolateZ(mesh_rnd);
+        _reverseInterpolate(
+            mesh_rnd, quasars,
+            [](const CosmicQuasar *qso) {
+                double *vec = CosmicQuasar::getCovInOmp();
+                for (int i = 0; i < qso->N; ++i)
+                    vec[i] = qso->in[i] * qso->growth[i];
+                return vec;
+            }
+        );
         mesh_rnd.rawFftX2K();
         // Handle forward and reverse interpolation windows here
         // Note mesh_rnd.iasgn_window_z2 is update in the beginning of this
@@ -741,7 +796,15 @@ void Qu3DEstimator::estimateFisherDirect() {
         /* calculate C^-1 . z into *in */
         preconditionerSolution();
 
-        reverseInterpolateZ(mesh_fh);
+        _reverseInterpolate(
+            mesh_fh, quasars,
+            [](const CosmicQuasar *qso) {
+                double *vec = CosmicQuasar::getCovInOmp();
+                for (int i = 0; i < qso->N; ++i)
+                    vec[i] = qso->in[i] * qso->growth[i];
+                return vec;
+            }
+        );
         mesh_fh.rawFftX2K();
 
         for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i) {

@@ -12,6 +12,7 @@
 #include "mathtools/multipole_interpolation.hpp"
 #include "mathtools/mathutils.hpp"
 #include "io/config_file.hpp"
+#include "qu3d/yamamoto_bianchi.hpp"
 #include "qu3d/qu3d_file.hpp"
 #include "qu3d/radial_deriv_table.hpp"
 
@@ -78,6 +79,27 @@ namespace fidcosmo {
 
         void write(ioh::Qu3dFile *out);
     };
+    /* ## DESI DR2 combined results
+        b_F -0.1352
+        alpha_F 2.9
+        beta_F 1.445
+        b_HCD -0.0206
+        b_SiIII-1207 -0.0073
+        b_SiII-1190 -0.0037
+        b_SiII-1193 -0.00318
+        b_SiII-1260 -0.00367
+        beta_HCD 0.508
+        beta_metal 0.5
+        sigma_v 5.0
+
+        ## Table 7 (Planck at z=2.4) of Arinyo
+        k_p 19.5
+        q_1 0.851
+        # kvanu = 1.06 
+        a_nu 0.548
+        b_nu 1.61
+        k_nu 1.1121889765315955
+    */
 
     const config_map arinyo_default_parameters ({
         /* These defaults are obtained from Chabanier+24 Table A3 for z=2.4.
@@ -105,11 +127,15 @@ namespace fidcosmo {
     class ArinyoP3DModel {
     public:
         static constexpr double MAX_R_FACTOR = 20.0;
+        static constexpr int NELL_PL_ELL = 3;
     private:
-        double _varlss, _D_pivot, _z1_pivot, _sigma_mpc, _deltar_mpc;
+        double _D_pivot, _z1_pivot, _sigma_mpc, _deltar_mpc;
         double b_F, alpha_F, beta_F, k_p, q_1, a_nu, b_nu, k_nu, rscale_long, rmax;
         double b_HCD, beta_HCD, L_HCD, beta_metal, sigma_v;
-        double KMAX_HALO;
+        /* _sqrt_pL_fit_err : max |(sum_n R_n mu^2n)^2 - P_L| / max_mu P_L
+           over k, mu (Yamamoto) 
+         */
+        double KMAX_HALO, _sqrt_pL_fit_err = 0;
 
         std::vector<std::pair<double, double>> b_dr_pair_metals;
         std::unique_ptr<DiscreteCubicInterpolation1D> interp_growth;
@@ -123,7 +149,8 @@ namespace fidcosmo {
 
         std::unique_ptr<fidcosmo::FlatLCDM> cosmo;
 
-        void _cacheInterp2D();
+        void _constructLargeScale(bool use_yamamoto);
+        void _constructTotalSmall2Ds();
         void _construcP1D();
         void _getCorrFunc2dS();
         void _getCorrFunc1dL();
@@ -141,9 +168,18 @@ namespace fidcosmo {
 
     public:
         bool spectro_off, growth_off;
-        DiscreteLogLogInterpolation2D<
+        DiscreteLogInterpolation2D<
             DiscreteCubicInterpolation1D, INTERP_COSMO_2D
         > interp2d_pL, interp2d_pS, interp2d_pT;
+
+        MultipoleInterpolation interp1d_pL_ell{NELL_PL_ELL};
+        /* Coefficients of mu^2n: P_L(k, mu) = sum_n Q_n(k) mu^2n, where
+           Q_n = sum_{ell >= n} L_{2ell, 2n} P_2ell. Only with Yamamoto. */
+        MultipoleInterpolation interp1d_pL_mu2n{NELL_PL_ELL};
+        yama::YamamotoBianchiTerms yamamoto_terms{NELL_PL_ELL};
+        /* sqrt(P_L(k, mu)) = sum_n R_n(k) mu^2n, truncated at n < NELL_PL_ELL.
+           Only with Yamamoto; used for Gaussian mocks. */
+        MultipoleInterpolation interp1d_sqrtpL_mu2n{NELL_PL_ELL};
         /* This function reads following keys from config file:
         b_F: double
         alpha_F (double): Redshift growth power of b_F.
@@ -161,8 +197,7 @@ namespace fidcosmo {
             if (spectro_off)  return;
             _sigma_mpc = sigma;  _deltar_mpc = delta_r;
         }
-        void construct();
-        void calcVarLss(bool pp_enabled);
+        void construct(bool use_yamamoto);
         double getSpectroWindow2(double kz) const;
         const fidcosmo::FlatLCDM* getCosmoPtr() const { return cosmo.get(); }
         double getRedshiftEvolution(double z1) const {
@@ -215,8 +250,8 @@ namespace fidcosmo {
             double evalCorrFunc2dS(float rperp, float rz) const {
                 /* Evaluate small-scale CF using interpolation. */
                 const static float
-                    rz_min = exp2f(interp2d_cfS->getX1()),
-                    rperp_min = exp2f(interp2d_cfS->getY1()),
+                    rz_min = fastexp2(interp2d_cfS->getX1()),
+                    rperp_min = fastexp2(interp2d_cfS->getY1()),
                     rmax2f = rmax * rmax;
 
                 float r2 = rperp * rperp + rz * rz;
@@ -245,8 +280,6 @@ namespace fidcosmo {
                 return interp2d_cfS->evaluate(rz, rperp);
             }
         #endif
-
-        double getVarLss() const { return _varlss; }
         
         double getRmax() const { return rmax; }
         /* R_L of the long/short split: P_L = P exp(-k^2 R_L^2),

@@ -1,6 +1,7 @@
 #ifndef REALFIELD_3D_H
 #define REALFIELD_3D_H
 
+#include <array>
 #include <complex>
 #include <memory>
 #include <vector>
@@ -9,6 +10,7 @@
 
 #include "core/omp_manager.hpp"
 #include "mathtools/my_random.hpp"
+#include "mathtools/mathutils.hpp"
 #include "mathtools/discrete_interpolation.hpp"
 
 #ifdef _OPENMP
@@ -41,6 +43,7 @@ class RealField3D {
     std::unique_ptr<double[]> _field_x;
     void _setAssignmentWindows();
 public:
+    constexpr static double H_NYQ_1 = 0.90, H_NYQ_2 = 1.00;
     static std::function<double(size_t, size_t)> getNormFunc(
             const RealField3D *mesh, const RealField3D *other=nullptr,
             bool predeconvolve=false
@@ -144,7 +147,7 @@ public:
 
     template<class T1, class T2>
     void convolvePk(
-            const DiscreteLogLogInterpolation2D<T1, T2> &Pk,
+            const DiscreteLogInterpolation2D<T1, T2> &Pk,
             bool predeconvolve=false
     ) {
         // S . x multiplication
@@ -165,9 +168,61 @@ public:
         fftw_execute(p_k2x);
     }
 
+    /* field_k *= invtotalvol * coeff * khat^p * Pn(k), where Pn is
+       interpolated in ln k. p[0] + p[1] + p[2] must be even, so that the
+       multiplier is even in k and field_k stays Hermitian. The k = 0 mode is
+       set to zero. */
+    void multiplyPellK(
+            const DiscreteCubicInterpolation1D *Pn,
+            const std::array<int, 3> &p, double coeff,
+            bool predeconvolve=false
+    ) {
+        const float ln2_half = 0.5 * log(2.0);
+        const int half_p_sum = (p[0] + p[1] + p[2]) / 2;
+        std::vector<double> kz_power(ngrid_kz);
+
+        for (size_t k = 0; k < ngrid_kz; ++k)
+            kz_power[k] = invtotalvol * coeff * fast_pow(k * k_fund[2], p[2]);
+
+        if (predeconvolve)  sharpen2();
+
+        field_k[0] = 0;
+        #pragma omp parallel for
+        for (size_t ij = 0; ij < ngrid_xy; ++ij) {
+            double kx, ky;
+            double kperp2 = getKperpFromIperp(ij, kx, ky);
+            double kxy_pow = fast_pow(kx, p[0]) * fast_pow(ky, p[1]);
+            kperp2 *= kperp2;
+
+            for (size_t k = 0; k < ngrid_kz; ++k) {
+                if ((k == 0) && (ij == 0))
+                    continue;
+                const double kz = k * k_fund[2],
+                             kt = kz * kz + kperp2;
+                double hat = kxy_pow * kz_power[k] / fast_pow(kt, half_p_sum);
+                double lnk = ln2_half * fastlog2(kt);
+                field_k[k + ngrid_kz * ij] *= hat * Pn->evaluate(lnk);
+            }
+        }
+    }
+
+    /* k-space helpers. other must have the same grid. */
+    void copyFieldK(const RealField3D &other) {
+        #pragma omp parallel for
+        for (size_t ij = 0; ij < ngrid_xy; ++ij)
+            std::copy_n(other.field_k.get() + ngrid_kz * ij, ngrid_kz,
+                        field_k.get() + ngrid_kz * ij);
+    }
+
+    void addFieldK(const RealField3D &other) {
+        #pragma omp parallel for
+        for (size_t i = 0; i < size_complex; ++i)
+            field_k[i] += other.field_k[i];
+    }
+
     template<class T1, class T2>
     void convolveSqrtPk(
-            const DiscreteLogLogInterpolation2D<T1, T2> &Pk,
+            const DiscreteLogInterpolation2D<T1, T2> &Pk,
             bool predeconvolve=false
     ) {
         double norm = cellvol * invsqrtcellvol * invtotalvol;
