@@ -744,22 +744,6 @@ public:
         }
     }
 
-    void multCovNeighborsOnly(
-            const fidcosmo::ArinyoP3DModel *p3d_model, double radial
-    ) {
-        /* See comments in multCovNeighbors. Check for neighbors outside this
-           function. */
-        double *ccov = GL_CCOV[myomp::getThreadNum()].get();
-
-        for (const CosmicQuasar* q : neighbors) {
-            setCrossCov(q, p3d_model, radial, ccov);
-            int M = q->N;
-
-            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
-                        ccov, M, q->in_isig, 1, 1.0, out, 1);
-        }
-    }
-
     void multPpDerivative(
             const fidcosmo::ArinyoP3DModel *p3d_model, double *outbins
     ) {
