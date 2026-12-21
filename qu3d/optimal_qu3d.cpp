@@ -59,7 +59,8 @@ constexpr bool INPLACE_FFT = true;
 namespace bins {
     int NUMBER_OF_MULTIPOLES = 0, NUMBER_OF_P_BANDS = 0, N_KNPELL = 0;
     double DK_BIN = 0;
-    bool BINNING_IS_TOPHAT = true, USE_PP_DERIVATIVES = false;
+    bool BINNING_IS_TOPHAT = true, USE_PP_DERIVATIVES = false,
+         SUBTRACT_BD_DERIVATIVES = false;
     std::function<void(double, double, double, double*)> pellBinningFunction;
     /* Bins val into a single k spectrum output[ik] (no mu dependence).
        Used by the Yamamoto estimator, which applies the Legendre
@@ -931,10 +932,10 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     
     /* PP derivatives make the estimator cross-sightline only: the
        long-range mesh part must have its within-sightline pairs removed. */
-    if ((config.getInteger("SubtractBDDerivatives") > 0)
-            || bins::USE_PP_DERIVATIVES)
+    bins::SUBTRACT_BD_DERIVATIVES = config.getInteger("SubtractBDDerivatives") > 0;
+    if (bins::SUBTRACT_BD_DERIVATIVES || bins::USE_PP_DERIVATIVES)
         constructDerivTableBD();
-    
+
     if (use_yamamoto) {
         /* Keep it here in case neighbor search, or other operations, require excessive memory. */
         LOG::LOGGER.STD("Constructing another mesh for Yamamoto moments.\n");
@@ -1488,7 +1489,7 @@ void Qu3DEstimator::multiplyDerivVectors(
 
     // Subtract the same-sightline contributions: Cross-forest estimator if
     // MaxConjGradSteps is 0 (BlockDiagonal Solution)
-    if (!deriv_bd_table.empty())
+    if (bins::SUBTRACT_BD_DERIVATIVES)
         subtractDerivBD(lout);
 
     /* Short-range part between different sightlines. */
