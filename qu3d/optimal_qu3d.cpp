@@ -833,10 +833,21 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     //         "ScaleFactor cannot exceed "
     //         + std::to_string(fidcosmo::ArinyoP3DModel::MAX_R_FACTOR));
 
-    total_bias_enabled = config.getInteger("EstimateTotalBias") > 0;
-    total_bias_direct_enabled = config.getInteger("EstimateTotalBiasDirectly") > 0;
-    noise_bias_enabled = config.getInteger("EstimateNoiseBias") > 0;
-    fisher_direct_enabled = config.getInteger("EstimateFisherDirectly") > 0;
+    if (config.getInteger("EstimatePower") > 0)
+        operations.push_back([this]() { estimatePower(); });
+    if (config.getInteger("EstimateTotalBias") > 0)
+        operations.push_back([this]() { estimateTotalBiasMc(); });
+    if (config.getInteger("EstimateTotalBiasDirectly") > 0)
+        operations.push_back([this]() { estimateTotalBiasDirect(); });
+    if (config.getInteger("EstimateNoiseBias") > 0)
+        operations.push_back([this]() { estimateNoiseBiasMc(); });
+    if (config.getInteger("EstimateFisherDirectly") > 0)
+        operations.push_back([this]() { estimateFisherDirect(); });
+    if (config.getInteger("EstimateFisherUsingCorrelatedTraces") > 0)
+        operations.push_back([this]() { estimateFisherUsingCorrelatedTraces(); });
+    if (operations.empty())
+        LOG::LOGGER.STD("WARNING: No operation selected.\n");
+
     max_eval_enabled = config.getInteger("EstimateMaxEigenValues") > 0;
     bins::NUMBER_OF_MULTIPOLES = config.getInteger("NumberOfMultipoles");
     shrink_factor_for_sqrt = config.getDouble("ShrinkFactorForSqrt");

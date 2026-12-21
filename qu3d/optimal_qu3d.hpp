@@ -71,9 +71,10 @@ const config_map qu3d_default_parameters ({
     {"ConvergenceTolerance", "1e-6"}, {"AbsoluteTolerance", "-1"},
     {"LongScale", "50"}, {"ScaleFactor", "4"},
     {"DownsampleFactor", "3"}, {"TestGaussianField", "-1"},
-    {"MockGridResolutionFactor", "1"},
-    {"EstimateTotalBias", "1"}, {"EstimateTotalBiasDirectly", "1"},
-    {"EstimateNoiseBias", "1"}, {"EstimateFisherDirectly", "-1"},
+    {"MockGridResolutionFactor", "1"}, {"EstimatePower", "-1"},
+    {"EstimateTotalBias", "-1"}, {"EstimateTotalBiasDirectly", "-1"},
+    {"EstimateNoiseBias", "-1"}, {"EstimateFisherDirectly", "-1"},
+    {"EstimateFisherUsingCorrelatedTraces", "-1"},
     {"EstimateMaxEigenValues", "-1"}, {"TestSymmetry", "-1"}, {"Seed", "6722"},
     {"PadeOrder", "4"}, {"ShrinkFactorForSqrt", "0.0"},
     {"TestHsqrt", "-1"}, {"UniquePrefixTmp", ""}, {"NeighborsCache", ""},
@@ -96,6 +97,7 @@ class Qu3DEstimator
     double tolerance, mc_tol, radius, rscale_factor, effective_chi;
     double shrink_factor_for_sqrt, mixture_factor_for_as;
     size_t num_all_pixels;
+    std::vector<std::function<void()>> operations;
 
     std::function<void()> updateYMatrixVectorFunction;
 
@@ -159,8 +161,7 @@ class Qu3DEstimator
     > getBDPreconditioner();
 public:
     int mock_grid_res_factor;
-    bool total_bias_enabled, total_bias_direct_enabled, noise_bias_enabled,
-         fisher_direct_enabled, max_eval_enabled, test_gaussian_field;
+    bool max_eval_enabled, test_gaussian_field;
 
     /* This function reads following keys from config file:
     FileNameList: string
@@ -244,6 +245,11 @@ public:
 
     void filter();
     void write();
+
+    /* Execute all enabled estimation operations in sequence. */
+    void executeEnabledEstimations() {
+        for (const auto& fnc : operations) fnc();
+    }
 };
 
 #endif
