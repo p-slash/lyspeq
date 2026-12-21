@@ -735,6 +735,38 @@ public:
         }
 
         /* Multiply others */
+        #ifdef USE_SPHERICAL_DIST
+        /* Fused and windowed: no N x M ccov. Since r >= |dchi| cos_half,
+           only |dchi| < rmax / cos_half can be non-zero. chi is sorted in
+           both sightlines, so the window edges only move forward.
+           evalCorrFunc2dS still applies the exact r > rmax cut. */
+        const double rmax = p3d_model->getRmax();
+        for (const CosmicQuasar* q : neighbors) {
+            const int M = q->N;
+            const float *qchi = q->chi.get();
+            const double *qx = q->in_isig;
+            double cos_sep = vec.cos_angle(q->vec);
+            float cos_half = sqrt((1.0 + cos_sep) / 2.0),
+                  sin_half = sqrt((1.0 - cos_sep) / 2.0);
+            const double dchi_win = rmax / cos_half * (1.0 + 1e-6);
+
+            int jlo = 0, jhi = 0;
+            for (int i = 0; i < N; ++i) {
+                const double lo = chi[i] - dchi_win, hi = chi[i] + dchi_win;
+                while (jlo < M && qchi[jlo] <= lo)  ++jlo;
+                jhi = std::max(jhi, jlo);
+                while (jhi < M && qchi[jhi] < hi)  ++jhi;
+
+                double s = 0;
+                for (int j = jlo; j < jhi; ++j) {
+                    float rperp = (qchi[j] + chi[i]) * sin_half,
+                          rz = fabsf(qchi[j] - chi[i]) * cos_half;
+                    s += p3d_model->evalCorrFunc2dS(rperp, rz) * qx[j];
+                }
+                out[i] += s;
+            }
+        }
+        #else
         for (const CosmicQuasar* q : neighbors) {
             setCrossCov(q, p3d_model, radial, ccov);
             int M = q->N;
@@ -742,6 +774,7 @@ public:
             cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
                         ccov, M, q->in_isig, 1, 1.0, out, 1);
         }
+        #endif
     }
 
     void multPpDerivative(
