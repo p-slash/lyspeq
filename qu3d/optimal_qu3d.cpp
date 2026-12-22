@@ -59,7 +59,8 @@ constexpr bool INPLACE_FFT = true;
 namespace bins {
     int NUMBER_OF_MULTIPOLES = 0, NUMBER_OF_P_BANDS = 0, N_KNPELL = 0;
     double DK_BIN = 0;
-    bool BINNING_IS_TOPHAT = true, USE_PP_DERIVATIVES = false;
+    bool BINNING_IS_TOPHAT = true, USE_PP_DERIVATIVES = false,
+         SUBTRACT_BD_DERIVATIVES = false;
     std::function<void(double, double, double, double*)> pellBinningFunction;
     /* Bins val into a single k spectrum output[ik] (no mu dependence).
        Used by the Yamamoto estimator, which applies the Legendre
@@ -174,6 +175,8 @@ namespace bins {
             };
             p3d_model->setupDerivTable(
                 NUMBER_OF_MULTIPOLES, shortKernel, getBinKnots());
+            size_t ntable = p3d_model->getDerivTable().ntotal();
+            CosmicQuasar::allocCcov(ntable);
         }
     }
 
@@ -453,7 +456,8 @@ void Qu3DEstimator::_readQSOFiles(
     }
 
     CosmicQuasar::allocCcov(max_qN * max_qN);
-    CosmicQuasar::allocRrmat(max_qN * max_qN);
+    if (CONT_MARG_ENABLED)
+        CosmicQuasar::allocRrmat();
 
     LOG::LOGGER.STD(
         "There are %zu quasars and %ld number of pixels. "
@@ -833,10 +837,21 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     //         "ScaleFactor cannot exceed "
     //         + std::to_string(fidcosmo::ArinyoP3DModel::MAX_R_FACTOR));
 
-    total_bias_enabled = config.getInteger("EstimateTotalBias") > 0;
-    total_bias_direct_enabled = config.getInteger("EstimateTotalBiasDirectly") > 0;
-    noise_bias_enabled = config.getInteger("EstimateNoiseBias") > 0;
-    fisher_direct_enabled = config.getInteger("EstimateFisherDirectly") > 0;
+    if (config.getInteger("EstimatePower") > 0)
+        operations.push_back([this]() { estimatePower(); });
+    if (config.getInteger("EstimateTotalBias") > 0)
+        operations.push_back([this]() { estimateTotalBiasMc(); });
+    if (config.getInteger("EstimateTotalBiasDirectly") > 0)
+        operations.push_back([this]() { estimateTotalBiasDirect(); });
+    if (config.getInteger("EstimateNoiseBias") > 0)
+        operations.push_back([this]() { estimateNoiseBiasMc(); });
+    if (config.getInteger("EstimateFisherDirectly") > 0)
+        operations.push_back([this]() { estimateFisherDirect(); });
+    if (config.getInteger("EstimateFisherUsingCorrelatedTraces") > 0)
+        operations.push_back([this]() { estimateFisherUsingCorrelatedTraces(); });
+    if (operations.empty())
+        LOG::LOGGER.STD("WARNING: No operation selected.\n");
+
     max_eval_enabled = config.getInteger("EstimateMaxEigenValues") > 0;
     bins::NUMBER_OF_MULTIPOLES = config.getInteger("NumberOfMultipoles");
     shrink_factor_for_sqrt = config.getDouble("ShrinkFactorForSqrt");
@@ -920,10 +935,10 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     
     /* PP derivatives make the estimator cross-sightline only: the
        long-range mesh part must have its within-sightline pairs removed. */
-    if ((config.getInteger("SubtractBDDerivatives") > 0)
-            || bins::USE_PP_DERIVATIVES)
+    bins::SUBTRACT_BD_DERIVATIVES = config.getInteger("SubtractBDDerivatives") > 0;
+    if (bins::SUBTRACT_BD_DERIVATIVES || bins::USE_PP_DERIVATIVES)
         constructDerivTableBD();
-    
+
     if (use_yamamoto) {
         /* Keep it here in case neighbor search, or other operations, require excessive memory. */
         LOG::LOGGER.STD("Constructing another mesh for Yamamoto moments.\n");
@@ -1477,7 +1492,7 @@ void Qu3DEstimator::multiplyDerivVectors(
 
     // Subtract the same-sightline contributions: Cross-forest estimator if
     // MaxConjGradSteps is 0 (BlockDiagonal Solution)
-    if (!deriv_bd_table.empty())
+    if (bins::SUBTRACT_BD_DERIVATIVES)
         subtractDerivBD(lout);
 
     /* Short-range part between different sightlines. */

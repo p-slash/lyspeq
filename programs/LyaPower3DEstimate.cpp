@@ -112,19 +112,7 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    qps->estimatePower();
-
-    if (qps->total_bias_enabled)
-        qps->estimateTotalBiasMc();
-
-    if (qps->total_bias_direct_enabled)
-        qps->estimateTotalBiasDirect();
-
-    if (qps->noise_bias_enabled)
-        qps->estimateNoiseBiasMc();
-
-    if (qps->fisher_direct_enabled)
-        qps->estimateFisherDirect();
+    qps->executeEnabledEstimations();
 
 EndOptimalQu3DNormally:
     qps.reset();

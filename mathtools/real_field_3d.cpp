@@ -182,14 +182,14 @@ void RealField3D::construct(bool inp) {
     ngrid_xy = ngrid[0] * ngrid[1];
     size_complex = ngrid_xy * ngrid_kz;
 
-    field_k = std::make_unique<std::complex<double>[]>(size_complex);
+    field_k = std::make_unique_for_overwrite<std::complex<double>[]>(size_complex);
 
     if (_inplace) {
         field_x = reinterpret_cast<double*>(field_k.get());
         ngrid_z = ngrid[2] + 2 - (ngrid[2] % 2);
     }
     else {
-        _field_x = std::make_unique<double[]>(size_real);
+        _field_x = std::make_unique_for_overwrite<double[]>(size_real);
         field_x = _field_x.get();
         ngrid_z = ngrid[2];
     }

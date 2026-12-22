@@ -735,6 +735,38 @@ public:
         }
 
         /* Multiply others */
+        #ifdef USE_SPHERICAL_DIST
+        /* Fused and windowed: no N x M ccov. Since r >= |dchi| cos_half,
+           only |dchi| < rmax / cos_half can be non-zero. chi is sorted in
+           both sightlines, so the window edges only move forward.
+           evalCorrFunc2dS still applies the exact r > rmax cut. */
+        const double rmax = p3d_model->getRmax();
+        for (const CosmicQuasar* q : neighbors) {
+            const int M = q->N;
+            const float *qchi = q->chi.get();
+            const double *qx = q->in_isig;
+            double cos_sep = vec.cos_angle(q->vec);
+            float cos_half = sqrt((1.0 + cos_sep) / 2.0),
+                  sin_half = sqrt((1.0 - cos_sep) / 2.0);
+            const double dchi_win = rmax / cos_half * (1.0 + 1e-6);
+
+            int jlo = 0, jhi = 0;
+            for (int i = 0; i < N; ++i) {
+                const double lo = chi[i] - dchi_win, hi = chi[i] + dchi_win;
+                while (jlo < M && qchi[jlo] <= lo)  ++jlo;
+                jhi = std::max(jhi, jlo);
+                while (jhi < M && qchi[jhi] < hi)  ++jhi;
+
+                double s = 0;
+                for (int j = jlo; j < jhi; ++j) {
+                    float rperp = (qchi[j] + chi[i]) * sin_half,
+                          rz = fabsf(qchi[j] - chi[i]) * cos_half;
+                    s += p3d_model->evalCorrFunc2dS(rperp, rz) * qx[j];
+                }
+                out[i] += s;
+            }
+        }
+        #else
         for (const CosmicQuasar* q : neighbors) {
             setCrossCov(q, p3d_model, radial, ccov);
             int M = q->N;
@@ -742,22 +774,7 @@ public:
             cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
                         ccov, M, q->in_isig, 1, 1.0, out, 1);
         }
-    }
-
-    void multCovNeighborsOnly(
-            const fidcosmo::ArinyoP3DModel *p3d_model, double radial
-    ) {
-        /* See comments in multCovNeighbors. Check for neighbors outside this
-           function. */
-        double *ccov = GL_CCOV[myomp::getThreadNum()].get();
-
-        for (const CosmicQuasar* q : neighbors) {
-            setCrossCov(q, p3d_model, radial, ccov);
-            int M = q->N;
-
-            cblas_dgemv(CblasRowMajor, CblasNoTrans, N, M, 1.0,
-                        ccov, M, q->in_isig, 1, 1.0, out, 1);
-        }
+        #endif
     }
 
     void multPpDerivative(
@@ -813,7 +830,10 @@ public:
         double *acc = GL_CCOV[myomp::getThreadNum()].get();
         std::fill_n(acc, Ntotal, 0);
         T.contract(H.get(), Nr, lo, hi, acc);
-        std::fill(H.get() + lo, H.get() + hi + 1, 0.0);
+        for (int ell = 0; ell < Nell; ++ell) {
+            double *h = H.get() + static_cast<size_t>(ell) * Nr;
+            std::fill(h + lo, h + hi + 1, 0.0);
+        }
         for (int i = 0; i < Ntotal; ++i)
             outbins[i] += norm * acc[i];
         #else
@@ -823,15 +843,17 @@ public:
     }
 
     static void allocCcov(size_t size) {
+        if (size < GL_SIZE)  return;
+        GL_SIZE = size;
         GL_CCOV.resize(myomp::getMaxNumThreads());
         for (auto it = GL_CCOV.begin(); it != GL_CCOV.end(); ++it)
             *it = std::make_unique<double[]>(size);
     }
 
-    static void allocRrmat(size_t size) {
+    static void allocRrmat() {
         GL_RMAT.resize(myomp::getMaxNumThreads());
         for (auto it = GL_RMAT.begin(); it != GL_RMAT.end(); ++it)
-            *it = std::make_unique<double[]>(size);
+            *it = std::make_unique<double[]>(GL_SIZE);
     }
 
     static double *getCovInOmp() {
@@ -839,6 +861,7 @@ public:
     }
 
 private:
+    inline static size_t GL_SIZE;
     inline static std::vector<std::unique_ptr<double[]>> GL_CCOV, GL_RMAT;
 };
 

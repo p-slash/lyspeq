@@ -699,6 +699,69 @@ void Qu3DEstimator::estimateFisherFromRndDeriv() {
 }
 
 
+void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
+    /* b1 = z^T . C^-1 . Qk . C^-1 . z, define E = C^-1 . Qk . C^-1
+       b2 = z^T . Qk' . z
+       Tr[C^-1 . Qk . C^-1 . Qk'] = <b1^T . b2>
+       Use same z for b1 and b2. 
+       For correct Response matrix b2 should be computed using the full
+       derivative matrix in Qk'.
+    */
+    constexpr int M_MCS = 5;
+    verbose = false;
+    mc1 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
+    mc2 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
+    int nmc = 1;
+
+    // Direct estimation first.
+    LOG::LOGGER.STD("Estimating z^T.C^-1.Qk.C^-1.z and z^T.Qk'.z.\n");
+    // Every task saves their own Monte Carlos
+    ioh::Qu3dFile monte_carlos_file(
+        process::FNAME_BASE + "-fishermcs-" + std::to_string(mympi::this_pe),
+        0);
+    auto all_b1s = std::make_unique<double[]>(M_MCS * bins::NUMBER_OF_P_BANDS);
+    auto all_b2s = std::make_unique<double[]>(M_MCS * bins::NUMBER_OF_P_BANDS);
+
+    Progress prog_tracker(max_monte_carlos, 10);
+    for (; nmc <= max_monte_carlos; ++nmc) {
+        /* Generate z = +-1 per forest. No antithetic pairs: the estimate
+           is even in z, so -z would repeat the same sample. */
+        #pragma omp parallel for
+        for (auto &qso : quasars) {
+            rngs[myomp::getThreadNum()].fillVectorOnes(qso->in, qso->N);
+            mxhelp::vector_multiply(qso->N, qso->in, qso->isig, qso->truth);
+        }
+        /* calculate Cinv . delta into y */
+        conjugateGradientDescent();
+
+        int jj = (nmc - 1) % M_MCS;
+        /* Evolve with Z, save C^-1 . v (in) into mesh  & FFT */
+        multiplyDerivVectors(
+            mc1.get(), mc2.get(),
+            all_b1s.get() + jj * bins::NUMBER_OF_P_BANDS);
+
+        #pragma omp parallel for
+        for (auto &qso : quasars)
+            std::copy_n(qso->truth, qso->N, qso->in);
+
+        multiplyDerivVectors(
+            mc1.get(), mc2.get(),
+            all_b2s.get() + jj * bins::NUMBER_OF_P_BANDS);
+        
+        ++prog_tracker;
+        if ((nmc % M_MCS != 0) && (nmc != max_monte_carlos))
+            continue;
+
+        monte_carlos_file.write(
+            all_b1s.get(), (jj + 1) * bins::NUMBER_OF_P_BANDS,
+            "zEz_MCS-" + std::to_string(nmc), jj + 1);
+        monte_carlos_file.write(
+            all_b2s.get(), (jj + 1) * bins::NUMBER_OF_P_BANDS,
+            "zQz_MCS-" + std::to_string(nmc), jj + 1);
+        monte_carlos_file.flush();
+    }
+}
+
 void Qu3DEstimator::estimateFisherDirect() {
     /* Tr[C^-1 . Qk . C^-1 . Qk'] = <z^T . C^-1 . Qk . C^-1 . Qk' . z>
 
