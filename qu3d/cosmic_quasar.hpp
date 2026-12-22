@@ -830,7 +830,10 @@ public:
         double *acc = GL_CCOV[myomp::getThreadNum()].get();
         std::fill_n(acc, Ntotal, 0);
         T.contract(H.get(), Nr, lo, hi, acc);
-        std::fill(H.get() + lo, H.get() + hi + 1, 0.0);
+        for (int ell = 0; ell < Nell; ++ell) {
+            double *h = H.get() + static_cast<size_t>(ell) * Nr;
+            std::fill(h + lo, h + hi + 1, 0.0);
+        }
         for (int i = 0; i < Ntotal; ++i)
             outbins[i] += norm * acc[i];
         #else
@@ -840,15 +843,17 @@ public:
     }
 
     static void allocCcov(size_t size) {
+        if (size < GL_SIZE)  return;
+        GL_SIZE = size;
         GL_CCOV.resize(myomp::getMaxNumThreads());
         for (auto it = GL_CCOV.begin(); it != GL_CCOV.end(); ++it)
             *it = std::make_unique<double[]>(size);
     }
 
-    static void allocRrmat(size_t size) {
+    static void allocRrmat() {
         GL_RMAT.resize(myomp::getMaxNumThreads());
         for (auto it = GL_RMAT.begin(); it != GL_RMAT.end(); ++it)
-            *it = std::make_unique<double[]>(size);
+            *it = std::make_unique<double[]>(GL_SIZE);
     }
 
     static double *getCovInOmp() {
@@ -856,6 +861,7 @@ public:
     }
 
 private:
+    inline static size_t GL_SIZE;
     inline static std::vector<std::unique_ptr<double[]>> GL_CCOV, GL_RMAT;
 };
 

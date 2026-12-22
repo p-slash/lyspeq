@@ -175,6 +175,8 @@ namespace bins {
             };
             p3d_model->setupDerivTable(
                 NUMBER_OF_MULTIPOLES, shortKernel, getBinKnots());
+            size_t ntable = p3d_model->getDerivTable().ntotal();
+            CosmicQuasar::allocCcov(ntable);
         }
     }
 
@@ -454,7 +456,8 @@ void Qu3DEstimator::_readQSOFiles(
     }
 
     CosmicQuasar::allocCcov(max_qN * max_qN);
-    CosmicQuasar::allocRrmat(max_qN * max_qN);
+    if (CONT_MARG_ENABLED)
+        CosmicQuasar::allocRrmat();
 
     LOG::LOGGER.STD(
         "There are %zu quasars and %ld number of pixels. "
