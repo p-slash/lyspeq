@@ -728,8 +728,9 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
            is even in z, so -z would repeat the same sample. */
         #pragma omp parallel for
         for (auto &qso : quasars) {
-            rngs[myomp::getThreadNum()].fillVectorOnes(qso->in, qso->N);
-            mxhelp::vector_multiply(qso->N, qso->in, qso->isig, qso->truth);
+            rngs[myomp::getThreadNum()].fillVectorOnes(qso->sc_eta, qso->N);
+            // CGD as implemented takes in N^-1/2 . r
+            mxhelp::vector_multiply(qso->N, qso->sc_eta, qso->isig, qso->truth);
         }
         /* calculate Cinv . delta into y */
         conjugateGradientDescent();
@@ -742,7 +743,7 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
 
         #pragma omp parallel for
         for (auto &qso : quasars)
-            std::copy_n(qso->truth, qso->N, qso->in);
+            std::copy_n(qso->sc_eta, qso->N, qso->in);
 
         multiplyDerivVectors(
             mc1.get(), mc2.get(),
