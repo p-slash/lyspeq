@@ -179,10 +179,13 @@ void Qu3DEstimator::constructDerivTableBD() {
     /* Within-sightline band derivative of the correlation function at
        separation r along the line of sight (mu = 1), for L = 2 ell:
        xi'_{ell,ik}(r) = i^L / (2 pi^2) int k^2 dk j_L(k r) G_ik(k) M_{L,L}(k),
-       G_ik(k) = W_ik(k) e^{-k^2 R_L^2},
+       G_ik(k) = W_ik(k) f(k), where f(k) is
+         1                     without PP derivatives (to subtract),
+         e^{-k^2 R_L^2}        with PP and SubtractBDDerivatives (to subtract),
+         1 - e^{-k^2 R_L^2}    with PP, otherwise (to add),
        M_{L,L}(k) = (2L + 1) int_0^1 dx P_L(x)^2 S^2(k x).
        Only the diagonal L' = L term of the window's Legendre mixing is kept.
-       The 1 / (2 pi^2) factor is applied in Qu3DEstimator::subtractDerivBD
+       The 1 / (2 pi^2) factor is applied in Qu3DEstimator::addDerivBD
        and CosmicQuasar::subtractDerivBDFromTruthIsig. */
     constexpr int NK_WINDOW = 2001, GL_POINTS = 64;
     LOG::LOGGER.STD("Constructing table for derivative of BD.\n");
@@ -224,15 +227,17 @@ void Qu3DEstimator::constructDerivTableBD() {
         rmax_bd = std::max(rmax_bd, DChi);
     }
 
-    /* Must match the mesh derivative it is subtracted from: with PP
-       derivatives the mesh carries only the long-range part. */
+    /* With PP derivatives, the mesh carries only the long-range part. The
+       table must match the mesh if it is subtracted, or be the short-range
+       complement if it is added. */
+    const bool short_range = !bins::SUBTRACT_BD_DERIVATIVES;
     const double rl2 = bins::USE_PP_DERIVATIVES
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
 
-    auto kernel = [&window, rl2](int ell, int ik, double k) {
+    auto kernel = [&window, rl2, short_range](int ell, int ik, double k) {
         double w = bins::getBinWeight(ik, k) * window[ell]->evaluate(k);
         if (rl2 != 0)
-            w *= exp(-k * k * rl2);
+            w *= short_range ? -std::expm1(-k * k * rl2) : exp(-k * k * rl2);
         return w;
     };
 

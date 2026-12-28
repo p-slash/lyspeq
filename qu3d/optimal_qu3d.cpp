@@ -1,4 +1,4 @@
-#include <unordered_map>
+#include <map>
 #include <sys/resource.h>
 
 // Used in extra.cpp
@@ -26,34 +26,47 @@ int RINTERP_NTHREADS = 3;
 
 #define KMAX_EDGE bins::KBAND_EDGES[bins::NUMBER_OF_K_BANDS]
 
-/* Timing map */
-std::unordered_map<std::string, std::pair<int, double>> timings{
-    {"rInterp", std::make_pair(0, 0.0)}, {"interp", std::make_pair(0, 0.0)},
-    {"CGD", std::make_pair(0, 0.0)}, {"mDeriv", std::make_pair(0, 0.0)},
-    {"mDerivBD", std::make_pair(0, 0.0)},
-    {"mCov", std::make_pair(0, 0.0)}, {"PPcomp", std::make_pair(0, 0.0)},
-    {"GenGauss", std::make_pair(0, 0.0)}, {"mIpH", std::make_pair(0, 0.0)},
-    {"cgdIpH", std::make_pair(0, 0.0)}, {"Marg", std::make_pair(0, 0.0)}
-};
+namespace {
+    std::map<std::string, std::pair<int, double>> timings{
+        {"interpReverse", std::make_pair(0, 0.0)},
+        {"interpForward", std::make_pair(0, 0.0)},
+        {"CGD", std::make_pair(0, 0.0)},
+        {"mDeriv", std::make_pair(0, 0.0)},
+        {"mDerivBD", std::make_pair(0, 0.0)},
+        {"mDerivPP", std::make_pair(0, 0.0)},
+        {"mCov", std::make_pair(0, 0.0)}, {"mCovPP", std::make_pair(0, 0.0)},
+        {"GenGauss", std::make_pair(0, 0.0)}, {"mIpH", std::make_pair(0, 0.0)},
+        {"cgdIpH", std::make_pair(0, 0.0)}, {"Marg", std::make_pair(0, 0.0)}
+    };
 
-/* Internal variables */
-/* Peak resident set size of this process in MB. */
-double peakRssMB() {
-    struct rusage usage;
-    getrusage(RUSAGE_SELF, &usage);
-    #ifdef __APPLE__
-    return usage.ru_maxrss / (1024.0 * 1024.0);  // bytes
-    #else
-    return usage.ru_maxrss / 1024.0;  // kilobytes
-    #endif
+    /* Peak resident set size of this process in MB. */
+    double peakRssMB() {
+        struct rusage usage;
+        getrusage(RUSAGE_SELF, &usage);
+        #ifdef __APPLE__
+        return usage.ru_maxrss / (1024.0 * 1024.0);  // bytes
+        #else
+        return usage.ru_maxrss / 1024.0;  // kilobytes
+        #endif
+    }
+    void logTimings() {
+        LOG::LOGGER.STD("Total time statistics:\n");
+        for (const auto &[key, value] : timings) {
+            if (value.first == 0)
+                continue;
+            LOG::LOGGER.STD(
+                "%s: %.2e mins / %d calls\n",
+                key.c_str(), value.second, value.first);
+        }
+        LOG::LOGGER.STD("Peak RSS: %.0f MB\n", peakRssMB());
+    }
+    /* Internal variables */
+    const fidcosmo::FlatLCDM *cosmo;
+    std::unique_ptr<fidcosmo::ArinyoP3DModel> p3d_model;
+
+    bool verbose = true, CONT_MARG_ENABLED = false;
+    constexpr bool INPLACE_FFT = true;
 }
-
-const fidcosmo::FlatLCDM *cosmo;
-std::unique_ptr<fidcosmo::ArinyoP3DModel> p3d_model;
-std::unique_ptr<ioh::ContMargFile> ioh::continuumMargFileHandler;
-
-bool verbose = true, CONT_MARG_ENABLED = false;
-constexpr bool INPLACE_FFT = true;
 
 // Binning functions for Pell(k)
 namespace bins {
@@ -254,16 +267,6 @@ void logCosmoDist() {};
 void logCosmoHubble() {};
 void logPmodel() {};
 #endif
-
-
-void logTimings() {
-    LOG::LOGGER.STD("Total time statistics:\n");
-    for (const auto &[key, value] : timings)
-        LOG::LOGGER.STD(
-            "%s: %.2e mins / %d calls\n",
-            key.c_str(), value.second, value.first);
-    LOG::LOGGER.STD("Peak RSS: %.0f MB\n", peakRssMB());
-}
 
 
 inline bool hasConverged(
@@ -718,21 +721,20 @@ void Qu3DEstimator::_readNeighbors(const std::string &neighbors_file) {
 void Qu3DEstimator::_createRmatFiles(const std::string &prefix) {
     double t1 = mytime::timer.getTime(), t2 = 0;
     LOG::LOGGER.STD("Calculating R_D matrices for continuum marginalization. ");
-    ioh::continuumMargFileHandler = std::make_unique<ioh::ContMargFile>(
-            process::TMP_FOLDER, prefix);
+    ioh::continuumMargFileHandler.init(process::TMP_FOLDER, prefix);
 
     std::vector<int> q_fidx;
     std::vector<long> q_ids;
     size_t nquasars = quasars.size();
 
     if (mympi::this_pe == 0) {
-        ioh::continuumMargFileHandler->openAllWriters();
+        ioh::continuumMargFileHandler.openAllWriters();
 
         #pragma omp parallel for schedule(static, 8)
         for (auto &qso : quasars)
             qso->constructMarginalization(specifics::CONT_LOGLAM_MARG_ORDER);
 
-        ioh::continuumMargFileHandler->closeAllWriters();
+        ioh::continuumMargFileHandler.closeAllWriters();
 
         q_fidx.reserve(nquasars);  q_ids.reserve(nquasars);
         for (auto it = quasars.cbegin(); it != quasars.cend(); ++it) {
@@ -752,7 +754,7 @@ void Qu3DEstimator::_createRmatFiles(const std::string &prefix) {
         quasars[i]->fidx = q_fidx[i];
     }
 
-    ioh::continuumMargFileHandler->openAllReaders();
+    ioh::continuumMargFileHandler.openAllReaders();
     t2 = mytime::timer.getTime();
     LOG::LOGGER.STD("It took %.2f m.\n", t2 - t1);
 }
@@ -818,7 +820,9 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     max_conj_grad_steps = config.getInteger("MaxConjGradSteps");
     predeconvolve_cic_window = config.getInteger("DeconvolveCICWindow") > 0;
     int use_tsc_interpolation = config.getInteger("UseTscInterpolation") > 0;
-    RINTERP_NTHREADS = std::max(1, config.getInteger("ReverseInterpolationThreadNum"));
+    RINTERP_NTHREADS = std::clamp(
+        config.getInteger("ReverseInterpolationThreadNum"),
+        1, myomp::getMaxNumThreads());
     max_monte_carlos = config.getInteger("MaxMonteCarlos");
     mock_grid_res_factor = config.getInteger("MockGridResolutionFactor");
     test_gaussian_field = config.getInteger("TestGaussianField") > 0;
@@ -881,6 +885,9 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     _readQSOFiles(flist, findir);
 
     bins::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
+    if (bins::USE_PP_DERIVATIVES && !p3d_model->spectro_off)
+        throw std::invalid_argument(
+            "UsePpDerivatives requires SpectrographCorrection to be OFF.");
     bins::setBinningFunctions(
         config.getInteger("PowerSpectrumBinningMethod"),
         config.getInteger("EstimateKtoNPower"));
@@ -915,7 +922,7 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     radius *= rscale_factor;
 
     std::string neighbors_file = config.get("NeighborsCache");
-    if (pp_enabled) {
+    if (pp_enabled || bins::USE_PP_DERIVATIVES) {
         if (mympi::this_pe == 0) {
             if (neighbors_file.empty())  _findNeighbors();
             else  _readNeighbors(neighbors_file);
@@ -933,8 +940,9 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     if (CONT_MARG_ENABLED && !end_imm)
         _createRmatFiles(unique_prefix);
     
-    /* PP derivatives make the estimator cross-sightline only: the
-       long-range mesh part must have its within-sightline pairs removed. */
+    /* Within-sightline (BD) table. It is subtracted from the mesh if
+       SubtractBDDerivatives is on. Otherwise, PP derivatives need it to add
+       the short-range part that the mesh does not carry. */
     bins::SUBTRACT_BD_DERIVATIVES = config.getInteger("SubtractBDDerivatives") > 0;
     if (bins::SUBTRACT_BD_DERIVATIVES || bins::USE_PP_DERIVATIVES)
         constructDerivTableBD();
@@ -956,8 +964,8 @@ void Qu3DEstimator::multParticleComp(bool neighbors_only) {
         qso->multCovNeighbors(p3d_model.get(), effective_chi, !neighbors_only);
 
     dt = mytime::timer.getTime() - t1;
-    ++timings["PPcomp"].first;
-    timings["PPcomp"].second += dt;
+    ++timings["mCovPP"].first;
+    timings["mCovPP"].second += dt;
 
     if (verbose)
         LOG::LOGGER.STD("    multParticleComp took %.2f s.\n", 60.0 * dt);
@@ -977,7 +985,6 @@ void Qu3DEstimator::multiplyCovVector(bool mesh_enabled) {
         for (auto &qso : quasars)
             qso->setInIsigWithMarg();
 
-        ioh::continuumMargFileHandler->rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - dt;
     }
@@ -1020,7 +1027,6 @@ void Qu3DEstimator::multiplyCovVector(bool mesh_enabled) {
             for (int i = 0; i < qso->N; ++i)
                 qso->out[i] += qso->in[i];
         }
-        ioh::continuumMargFileHandler->rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - tm1;
     }
@@ -1199,7 +1205,6 @@ void Qu3DEstimator::preconditionerSolution() {
                         0, qso->in, 1);
             qso->multIsigInVector();
         }
-        ioh::continuumMargFileHandler->rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - dt;
     }
@@ -1223,9 +1228,7 @@ void Qu3DEstimator::conjugateGradientDescent() {
         return;
     }
 
-    static auto convergence_file = std::make_unique<ioh::Qu3dFile>(
-        process::FNAME_BASE + "-convergence-" + std::to_string(mympi::this_pe),
-        0);
+    static ioh::ConvergenceFile convergence_file(process::FNAME_BASE);
 
     double dt = mytime::timer.getTime();
     int niter = 1;
@@ -1234,24 +1237,7 @@ void Qu3DEstimator::conjugateGradientDescent() {
     double init_residual_norm = 0, old_residual_prec = 0,
            new_residual_norm = 0, truth_norm = 0;
 
-    std::vector<double> conv_vec;
-    conv_vec.reserve(max_conj_grad_steps + 1);
     updateYMatrixVectorFunction = [this]() { this->multiplyCovVector(); };
-
-    auto calculateDescentRate = [&conv_vec](int window=10) {
-        if (conv_vec.size() < 2) return 0.0;
-
-        size_t i0 = (conv_vec.size() > window) ? conv_vec.size() - window : 1;
-
-        double sum = 0.0, weights = 0.0;
-        for (size_t i = i0; i < conv_vec.size(); ++i) {
-            if (conv_vec[i] < 0)  continue;
-            double w = (i - i0 + 1.0);
-            sum += exp(-log(conv_vec[i]) / i) * w;
-            weights += w;
-        }
-        return sum / weights;
-    };
 
     if (verbose)
         LOG::LOGGER.STD("  Entered conjugateGradientDescent.\n");
@@ -1266,7 +1252,6 @@ void Qu3DEstimator::conjugateGradientDescent() {
             std::swap(qso->truth, qso->in_isig);
             preconditioner(qso, qso->truth, qso->in);
         }
-        ioh::continuumMargFileHandler->rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - dt;
     }
@@ -1297,7 +1282,7 @@ void Qu3DEstimator::conjugateGradientDescent() {
 
     init_residual_norm = sqrt(init_residual_norm);
     truth_norm = std::max(sqrt(truth_norm), init_residual_norm);
-    conv_vec.push_back(init_residual_norm);
+    convergence_file.addConvergenceValue(init_residual_norm);
     if (absolute_tolerance) truth_norm = 1;
 
     if (hasConverged(init_residual_norm, truth_norm, tolerance))
@@ -1314,8 +1299,9 @@ void Qu3DEstimator::conjugateGradientDescent() {
         if (niter % 100 == 0)
             restart |= calculateExactResidual(new_residual_norm);
 
-        conv_vec.push_back(new_residual_norm / truth_norm);
-        double descent_rate = calculateDescentRate();
+
+        convergence_file.addConvergenceValue(new_residual_norm / truth_norm);
+        double descent_rate = convergence_file.calculateSmoothDescentRate();
         bool end_iter = hasConverged(
             new_residual_norm, truth_norm, tolerance, descent_rate);
 
@@ -1358,7 +1344,6 @@ endconjugateGradientDescent:
             std::copy_n(qso->in_isig, qso->N, qso->in);
             qso->multIsigInVector();
         }
-        ioh::continuumMargFileHandler->rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - tm1;
     }
@@ -1370,10 +1355,8 @@ endconjugateGradientDescent:
         }
     }
 
+    convergence_file.writeConvergenceValues();
     ++timings["CGD"].first;
-    convergence_file->write(conv_vec.data(), conv_vec.size(),
-                            "CGD-" + std::to_string(timings["CGD"].first));
-    convergence_file->flush();
     dt = mytime::timer.getTime() - dt;
     timings["CGD"].second += dt;
 }
@@ -1433,7 +1416,7 @@ void Qu3DEstimator::multDerivMatrixVec(int i) {
 
     mesh.rawFftK2X();
 
-    if (!deriv_bd_table.empty()) {
+    if (bins::SUBTRACT_BD_DERIVATIVES) {
         // Will need the input +- 1 x growth here which is in residual
         #pragma omp parallel for schedule(dynamic, 4)
         for (auto &qso : quasars)
@@ -1477,7 +1460,7 @@ void Qu3DEstimator::multiplyDerivVectors(
             qso->in[i] *= qso->growth[i];
     }
 
-    /* Mesh part first: it rescales lout and subtracts the within-sightline
+    /* Mesh part first: it rescales lout. It includes the within-sightline
        pairs. With PP derivatives, it is the long-range part only. */
     if (use_yamamoto) {
         if (other != nullptr)
@@ -1490,17 +1473,28 @@ void Qu3DEstimator::multiplyDerivVectors(
         multiplyDerivVectorsMesh(lout, other);
     }
 
-    // Subtract the same-sightline contributions: Cross-forest estimator if
-    // MaxConjGradSteps is 0 (BlockDiagonal Solution)
+    /* Within-sightline (BD) pairs:
+       - SubtractBDDerivatives: remove what the mesh carries (long-range part
+         with PP derivatives, total otherwise). No BD term remains.
+         Cross-forest estimator if MaxConjGradSteps is 0 (BlockDiagonal
+         Solution).
+       - Otherwise, with PP derivatives: add the short-range part, such that
+         the mesh + BD is the total. */
     if (bins::SUBTRACT_BD_DERIVATIVES)
-        subtractDerivBD(lout);
+        addDerivBD(lout, -1.0);
+    else if (bins::USE_PP_DERIVATIVES)
+        addDerivBD(lout, 1.0);
 
     /* Short-range part between different sightlines. */
     if (bins::USE_PP_DERIVATIVES) {
+        double dtpp = mytime::timer.getTime();
         const int nmax = bins::NUMBER_OF_P_BANDS;
         #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 1)
         for (auto &qso : quasars)
             qso->multPpDerivative(p3d_model.get(), lout);
+        dtpp = mytime::timer.getTime() - dtpp;
+        ++timings["mDerivPP"].first;
+        timings["mDerivPP"].second += dtpp;
     }
 
     if (o2 != nullptr) {
@@ -1516,7 +1510,8 @@ void Qu3DEstimator::multiplyDerivVectors(
 }
 
 
-void Qu3DEstimator::subtractDerivBD(double *mesh_estimate) {
+void Qu3DEstimator::addDerivBD(double *mesh_estimate, double sign) {
+    /* mesh_estimate += sign * (within-sightline term from deriv_bd_table) */
     static auto _lout = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     double dt = mytime::timer.getTime();
     double *lout = _lout.get();
@@ -1539,7 +1534,7 @@ void Qu3DEstimator::subtractDerivBD(double *mesh_estimate) {
     cblas_dscal(bins::NUMBER_OF_P_BANDS, 1.0 / (2.0 * MY_PI * MY_PI), lout, 1);
 
     for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i)
-        mesh_estimate[i] -= lout[i];
+        mesh_estimate[i] += sign * lout[i];
 
     dt = mytime::timer.getTime() - dt;
     ++timings["mDerivBD"].first;
@@ -1558,7 +1553,6 @@ void Qu3DEstimator::estimatePower() {
 
     result_file->write(raw_power.get(), bins::NUMBER_OF_P_BANDS, "FPOWER");
     result_file->flush();
-    logTimings();
 }
 
 
@@ -1658,3 +1652,10 @@ void Qu3DEstimator::write() {
 #include "qu3d/optimal_qu3d_mesh.cpp"
 #include "qu3d/optimal_qu3d_mc.cpp"
 #include "qu3d/optimal_qu3d_extra.cpp"
+
+void Qu3DEstimator::executeEnabledEstimations() {
+    for (const auto& fnc : operations) {
+        fnc();
+        logTimings();
+    }
+}
