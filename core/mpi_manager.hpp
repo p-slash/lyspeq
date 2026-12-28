@@ -54,12 +54,20 @@ namespace mympi {
             &x, 1, getMpiDataType<T>(), result.data(), 1, getMpiDataType<T>(),
             0, MPI_COMM_WORLD);
     }
+    template<class T>
+    inline void gatherSimple(const T* x, int one_size, T* out) {
+        MPI_Gather(
+            x, one_size, getMpiDataType<T>(),
+            this_pe == 0 ? out : nullptr, one_size, getMpiDataType<T>(),
+            0, MPI_COMM_WORLD);
+    }
 
     template<class T>
-    inline void gatherv(const std::vector<T>& local, std::vector<T>& result)
-    {
+    inline void gatherv(
+            const std::vector<T>& local, std::vector<T>& result,
+            std::vector<int>& counts, std::vector<int>& displs
+    ) {
         const int local_count = static_cast<int>(local.size());
-        std::vector<int> counts, displs;
 
         if (this_pe == 0)
             counts.resize(total_pes);
@@ -85,6 +93,12 @@ namespace mympi {
             this_pe == 0 ? counts.data() : nullptr,
             this_pe == 0 ? displs.data() : nullptr,
             getMpiDataType<T>(), 0, MPI_COMM_WORLD);
+    }
+    template<class T>
+    inline void gatherv(const std::vector<T>& local, std::vector<T>& result)
+    {
+        std::vector<int> counts, displs;
+        gatherv(local, result, counts, displs);
     }
 
     template<class T>
@@ -134,6 +148,19 @@ namespace mympi {
     inline void gather(T x, std::vector<T> &result) {
         result.resize(total_pes);
         result[0] = x;
+    }
+    template<class T>
+    inline void gatherSimple(const T* x, int one_size, T* out) {
+        std::copy(x, x + one_size, out);
+    }
+    template<class T>
+    inline void gatherv(
+            const std::vector<T>& local, std::vector<T>& result,
+            std::vector<int>& counts, std::vector<int>& displs
+    ) {
+        result = local;
+        counts.assign(1, static_cast<int>(local.size()));
+        displs.assign(1, 0);
     }
     template<class T>
     inline void allgatherv(const std::vector<T>& local, std::vector<T>& result) {

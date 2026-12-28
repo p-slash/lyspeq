@@ -1223,9 +1223,7 @@ void Qu3DEstimator::conjugateGradientDescent() {
         return;
     }
 
-    static auto convergence_file = std::make_unique<ioh::Qu3dFile>(
-        process::FNAME_BASE + "-convergence-" + std::to_string(mympi::this_pe),
-        0);
+    static ioh::ConvergenceFile convergence_file(process::FNAME_BASE);
 
     double dt = mytime::timer.getTime();
     int niter = 1;
@@ -1234,24 +1232,7 @@ void Qu3DEstimator::conjugateGradientDescent() {
     double init_residual_norm = 0, old_residual_prec = 0,
            new_residual_norm = 0, truth_norm = 0;
 
-    std::vector<double> conv_vec;
-    conv_vec.reserve(max_conj_grad_steps + 1);
     updateYMatrixVectorFunction = [this]() { this->multiplyCovVector(); };
-
-    auto calculateDescentRate = [&conv_vec](int window=10) {
-        if (conv_vec.size() < 2) return 0.0;
-
-        size_t i0 = (conv_vec.size() > window) ? conv_vec.size() - window : 1;
-
-        double sum = 0.0, weights = 0.0;
-        for (size_t i = i0; i < conv_vec.size(); ++i) {
-            if (conv_vec[i] < 0)  continue;
-            double w = (i - i0 + 1.0);
-            sum += exp(-log(conv_vec[i]) / i) * w;
-            weights += w;
-        }
-        return sum / weights;
-    };
 
     if (verbose)
         LOG::LOGGER.STD("  Entered conjugateGradientDescent.\n");
@@ -1297,7 +1278,7 @@ void Qu3DEstimator::conjugateGradientDescent() {
 
     init_residual_norm = sqrt(init_residual_norm);
     truth_norm = std::max(sqrt(truth_norm), init_residual_norm);
-    conv_vec.push_back(init_residual_norm);
+    convergence_file.addConvergenceValue(init_residual_norm);
     if (absolute_tolerance) truth_norm = 1;
 
     if (hasConverged(init_residual_norm, truth_norm, tolerance))
@@ -1314,8 +1295,9 @@ void Qu3DEstimator::conjugateGradientDescent() {
         if (niter % 100 == 0)
             restart |= calculateExactResidual(new_residual_norm);
 
-        conv_vec.push_back(new_residual_norm / truth_norm);
-        double descent_rate = calculateDescentRate();
+
+        convergence_file.addConvergenceValue(new_residual_norm / truth_norm);
+        double descent_rate = convergence_file.calculateSmoothDescentRate();
         bool end_iter = hasConverged(
             new_residual_norm, truth_norm, tolerance, descent_rate);
 
@@ -1370,10 +1352,8 @@ endconjugateGradientDescent:
         }
     }
 
+    convergence_file.writeConvergenceValues();
     ++timings["CGD"].first;
-    convergence_file->write(conv_vec.data(), conv_vec.size(),
-                            "CGD-" + std::to_string(timings["CGD"].first));
-    convergence_file->flush();
     dt = mytime::timer.getTime() - dt;
     timings["CGD"].second += dt;
 }
