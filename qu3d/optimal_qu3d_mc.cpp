@@ -757,7 +757,7 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
     MCHandle mch_zEz("zEz_MCS-"), mch_zQz("zQz_MCS-");
 
     Progress prog_tracker(max_monte_carlos, 10);
-    for (; mch_zEz.nmc <= max_monte_carlos; ++mch_zEz.nmc, ++mch_zQz.nmc) {
+    for (; mch_zEz.nmc <= max_monte_carlos; ++mch_zEz, ++mch_zQz) {
         /* Generate z = standard normal per forest. This eliminates the fourth
         moment correction in the Fisher estimator.
         No antithetic pairs: the estimate is even in z, so -z would repeat
