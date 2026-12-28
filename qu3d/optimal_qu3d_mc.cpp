@@ -1,4 +1,59 @@
 constexpr int M_MCS = 5;
+#define CONTINUE_CONDITION(X) if ((X % M_MCS != 0) && (X != max_monte_carlos)) continue;
+
+class MCHandle {
+    int jj;  // index of current Monte Carlo within the local buffer
+    std::string extbase;
+    ioh::FitsFileSlim fits_file;
+    std::unique_ptr<double[]> local_mcs;
+    std::unique_ptr<double[]> buff;
+    inline static ioh::unique_fitsfile_ptr fitsfile_ptr;
+public:
+    int nmc;  // number of Monte Carlos generated so far
+    MCHandle(const std::string &ebase)
+        : jj(0), nmc(1), extbase(ebase) 
+    {
+        int local_size = M_MCS * bins::NUMBER_OF_P_BANDS;
+        local_mcs = std::make_unique<double[]>(local_size);
+        if (mympi::this_pe == 0) {
+            // Create the FITS file if it doesn't exist
+            if (!fitsfile_ptr)
+                fitsfile_ptr = ioh::create_unique_fitsfile_ptr(
+                    "!" + process::FNAME_BASE + "-montecarlos.fits");
+            fits_file.set(fitsfile_ptr.get());
+            buff = std::make_unique<double[]>(local_size * mympi::total_pes);
+        }
+    }
+    MCHandle& operator++() {
+        ++nmc;
+        jj = (nmc - 1) % M_MCS;
+        return *this;
+    }
+    double *getLocalMcs() const {
+        return local_mcs.get() + jj * bins::NUMBER_OF_P_BANDS;
+    }
+    void gather() {
+        int jjp = jj + 1;  // number of Monte Carlos in the local buffer
+        int local_size = jjp * bins::NUMBER_OF_P_BANDS;
+        int this_nmc = jjp * mympi::total_pes;
+        mympi::gatherSimple(local_mcs.get(), local_size, buff.get());
+        if (mympi::this_pe != 0)   return;
+
+        long naxes[2] = {bins::NUMBER_OF_P_BANDS, this_nmc};
+        long total_size = static_cast<long>(local_size) * mympi::total_pes;
+        std::string extname = extbase + std::to_string(nmc * mympi::total_pes);
+        fits_file.createImage(2, naxes, extname.c_str());
+        fits_file.writeKey("NUM_MCS", this_nmc);
+        fits_file.writeImage(total_size, buff.get());
+        fits_file.check();
+        fits_file.flush();
+    }
+    static void close() {
+        if (mympi::this_pe != 0)   return;
+        fitsfile_ptr.reset();
+    }
+};
+
 void Qu3DEstimator::multiplyAsVector(double m, double s) {
     /* m I + s^-1 [I . mix + (N^-1/2 G^1/2) (S_S) (G^1/2 N^-1/2)]
        (m + mix / s) I + s^-1 (N^-1/2 G^1/2) (S_S) (G^1/2 N^-1/2)
@@ -467,20 +522,15 @@ void Qu3DEstimator::estimateTotalBiasMc() {
        post-processed to get the Fisher matrix. */
     mc1 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     mc2 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
-    int nmc = 1;
     bool converged = false;
 
     // Monte Carlo estimation.
     LOG::LOGGER.STD("Estimating total bias with Monte Carlos.\n");
-    // Every task saves their own Monte Carlos
-    ioh::Qu3dFile monte_carlos_file(
-        process::FNAME_BASE + "-montecarlos-" + std::to_string(mympi::this_pe),
-        0);
-    auto all_mcs = std::make_unique<double[]>(M_MCS * bins::NUMBER_OF_P_BANDS);
+    MCHandle mch("TOTBIAS_MCS-");
 
     Progress prog_tracker(max_monte_carlos, 10);
-    for (; nmc <= max_monte_carlos; ++nmc) {
-        verbose = nmc == 1;
+    for (; mch.nmc <= max_monte_carlos; ++mch) {
+        verbose = mch.nmc == 1;
         /* generate random Gaussian vector into truth. No antithetic
            pairs: y^T Q y is even in truth, so -truth repeats the sample. */
         replaceDeltasWithGaussianField();
@@ -489,25 +539,14 @@ void Qu3DEstimator::estimateTotalBiasMc() {
         /* calculate Cinv . n into y */
         conjugateGradientDescent();
 
-        int jj = (nmc - 1) % M_MCS;
         /* Evolve with Z, save C^-1 . v (in) into mesh  & FFT */
-        multiplyDerivVectors(
-            mc1.get(), mc2.get(),
-            all_mcs.get() + jj * bins::NUMBER_OF_P_BANDS
-        );
+        multiplyDerivVectors(mc1.get(), mc2.get(), mch.getLocalMcs());
 
         ++prog_tracker;
-
-        if ((nmc % M_MCS != 0) && (nmc != max_monte_carlos))
-            continue;
-
-        monte_carlos_file.write(
-            all_mcs.get(), (jj + 1) * bins::NUMBER_OF_P_BANDS,
-            "TOTBIAS_MCS-" + std::to_string(nmc), jj + 1);
-        monte_carlos_file.flush();
-
+        CONTINUE_CONDITION(mch.nmc)
+        mch.gather();
         converged = _syncMonteCarlo(
-            nmc, raw_bias.get(), filt_bias.get(), bins::NUMBER_OF_P_BANDS,
+            mch.nmc, raw_bias.get(), filt_bias.get(), bins::NUMBER_OF_P_BANDS,
             "FTOTALBIAS-MC");
 
         if (converged)
@@ -613,9 +652,7 @@ void Qu3DEstimator::estimateNoiseBiasMc() {
         multiplyDerivVectors(mc1.get(), mc2.get());
 
         ++prog_tracker;
-
-        if ((nmc % 5 != 0) && (nmc != max_monte_carlos))
-            continue;
+        CONTINUE_CONDITION(nmc)
 
         converged = _syncMonteCarlo(
             nmc, raw_bias.get(), filt_bias.get(), bins::NUMBER_OF_P_BANDS, "FBIAS");
@@ -707,19 +744,13 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
     verbose = false;
     mc1 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     mc2 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
-    int nmc = 1;
 
     // Direct estimation first.
     LOG::LOGGER.STD("Estimating z^T.C^-1.Qk.C^-1.z and z^T.Qk'.z.\n");
-    // Every task saves their own Monte Carlos
-    ioh::Qu3dFile monte_carlos_file(
-        process::FNAME_BASE + "-fishermcs-" + std::to_string(mympi::this_pe),
-        0);
-    auto all_b1s = std::make_unique<double[]>(M_MCS * bins::NUMBER_OF_P_BANDS);
-    auto all_b2s = std::make_unique<double[]>(M_MCS * bins::NUMBER_OF_P_BANDS);
+    MCHandle mch_zEz("zEz_MCS-"), mch_zQz("zQz_MCS-");
 
     Progress prog_tracker(max_monte_carlos, 10);
-    for (; nmc <= max_monte_carlos; ++nmc) {
+    for (; mch_zEz.nmc <= max_monte_carlos; ++mch_zEz.nmc, ++mch_zQz.nmc) {
         /* Generate z = +-1 per forest. No antithetic pairs: the estimate
            is even in z, so -z would repeat the same sample. */
         #pragma omp parallel for
@@ -731,31 +762,19 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
         /* calculate Cinv . delta into y */
         conjugateGradientDescent();
 
-        int jj = (nmc - 1) % M_MCS;
         /* Evolve with Z, save C^-1 . v (in) into mesh  & FFT */
-        multiplyDerivVectors(
-            mc1.get(), mc2.get(),
-            all_b1s.get() + jj * bins::NUMBER_OF_P_BANDS);
+        multiplyDerivVectors(mc1.get(), mc2.get(), mch_zEz.getLocalMcs());
 
         #pragma omp parallel for
         for (auto &qso : quasars)
             std::copy_n(qso->sc_eta, qso->N, qso->in);
 
-        multiplyDerivVectors(
-            mc1.get(), mc2.get(),
-            all_b2s.get() + jj * bins::NUMBER_OF_P_BANDS);
-        
-        ++prog_tracker;
-        if ((nmc % M_MCS != 0) && (nmc != max_monte_carlos))
-            continue;
+        multiplyDerivVectors(mc1.get(), mc2.get(), mch_zQz.getLocalMcs());
 
-        monte_carlos_file.write(
-            all_b1s.get(), (jj + 1) * bins::NUMBER_OF_P_BANDS,
-            "zEz_MCS-" + std::to_string(nmc), jj + 1);
-        monte_carlos_file.write(
-            all_b2s.get(), (jj + 1) * bins::NUMBER_OF_P_BANDS,
-            "zQz_MCS-" + std::to_string(nmc), jj + 1);
-        monte_carlos_file.flush();
+        ++prog_tracker;
+        CONTINUE_CONDITION(mch_zEz.nmc)
+        mch_zEz.gather();
+        mch_zQz.gather();
     }
 }
 
