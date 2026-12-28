@@ -985,7 +985,6 @@ void Qu3DEstimator::multiplyCovVector(bool mesh_enabled) {
         for (auto &qso : quasars)
             qso->setInIsigWithMarg();
 
-        ioh::continuumMargFileHandler.rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - dt;
     }
@@ -1028,7 +1027,6 @@ void Qu3DEstimator::multiplyCovVector(bool mesh_enabled) {
             for (int i = 0; i < qso->N; ++i)
                 qso->out[i] += qso->in[i];
         }
-        ioh::continuumMargFileHandler.rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - tm1;
     }
@@ -1207,7 +1205,6 @@ void Qu3DEstimator::preconditionerSolution() {
                         0, qso->in, 1);
             qso->multIsigInVector();
         }
-        ioh::continuumMargFileHandler.rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - dt;
     }
@@ -1255,7 +1252,6 @@ void Qu3DEstimator::conjugateGradientDescent() {
             std::swap(qso->truth, qso->in_isig);
             preconditioner(qso, qso->truth, qso->in);
         }
-        ioh::continuumMargFileHandler.rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - dt;
     }
@@ -1348,7 +1344,6 @@ endconjugateGradientDescent:
             std::copy_n(qso->in_isig, qso->N, qso->in);
             qso->multIsigInVector();
         }
-        ioh::continuumMargFileHandler.rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - tm1;
     }
