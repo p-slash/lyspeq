@@ -670,51 +670,41 @@ public:
         return !((ninc_i < (N * ratio)) || (ninc_j < (M * ratio)));
     }
 
-    void constructMarginalization(int order) {
-        /* assumes order >= 0 */
-        int nvecs = order + 1;
-
+    void getMarginalization(int order) {
+        /* assumes order >= 0. Saves the marginalization matrix in GL_CCOV. */
+        const int nvecs = order + 1;
         double *ccov = GL_CCOV[myomp::getThreadNum()].get(),
                *rrmat = GL_RMAT[myomp::getThreadNum()].get();
-
-        auto Emat = std::make_unique<double[]>(nvecs * nvecs);
-        std::vector<std::unique_ptr<double[]>> uvecs(nvecs);
-        for (int a = 0; a < nvecs; ++a)
-            uvecs[a] = std::make_unique<double[]>(N);
-
-        std::copy_n(isig, N, uvecs[0].get());  // Zeroth order
+        /* Orthonormal templates (twice is enough Gram-Schmidt), centered in
+           log(1 + z) for stability. The span is the same as U. */
+        std::vector<double> uvecs(nvecs * N);
         const double x0 = log(qFile->wave()[N / 2]);
-        for (int a = 1; a < nvecs; ++a)
-            for (int i = 0; i < N; ++i)
-                uvecs[a][i] = isig[i] * fast_pow(log(qFile->wave()[i]) - x0, a);
-
-        for (int a = 0; a < nvecs; ++a)
-            mxhelp::normalize_vector(N, uvecs[a].get());
-
         for (int a = 0; a < nvecs; ++a) {
-            for (int b = 0; b < nvecs; ++b) {
-                Emat[b + a * nvecs] = cblas_ddot(
-                    N, uvecs[a].get(), 1, uvecs[b].get(), 1);
-
-                // if (a == b)
-                // assert(fabs(Emat[a * (1 + nvecs)] - 1.0) < DOUBLE_EPSILON);
+            double *u = uvecs.data() + a * N;
+            for (int i = 0; i < N; ++i)
+                u[i] = isig[i] * fast_pow(log(qFile->wave()[i]) - x0, a);
+            mxhelp::normalize_vector(N, u);
+            for (int rep = 0; rep < 2; ++rep) {
+                for (int b = 0; b < a; ++b) {
+                    const double *v = uvecs.data() + b * N;
+                    cblas_daxpy(N, -cblas_ddot(N, v, 1, u, 1), v, 1, u, 1);
+                }
+                mxhelp::normalize_vector(N, u);
             }
         }
-
-        mxhelp::LAPACKE_InvertMatrixLU(Emat.get(), nvecs);
-
-        // Get (N + Sigma)^(-1)
         std::fill_n(ccov, N * N, 0);
         for (int i = 0; i < N; ++i)
             ccov[i * (N + 1)] = 1.0;
         for (int a = 0; a < nvecs; ++a)
-            for (int b = 0; b < nvecs; ++b)
-                cblas_dger(CblasRowMajor, N, N, -1.0 * Emat[b + a * nvecs],
-                           uvecs[a].get(), 1, uvecs[b].get(), 1, ccov, N);
-
-        mxhelp::LAPACKE_sym_posdef_sqrt(ccov, N, uvecs[0].get(), rrmat);
+            cblas_dsyr(CblasRowMajor, CblasUpper, N, -1.0,
+                        uvecs.data() + a * N, 1, ccov, N);
+        mxhelp::LAPACKE_sym_posdef_sqrt(ccov, N, uvecs.data(), rrmat);
+    }
+    void constructMarginalization(int order) {
+        /* assumes order >= 0 */
+        getMarginalization(order);
+        double *ccov = GL_CCOV[myomp::getThreadNum()].get();
         mxhelp::copyUpperToLower(ccov, N);
-
         ioh::continuumMargFileHandler.write(ccov, N, qFile->id, fidx);
     }
 
