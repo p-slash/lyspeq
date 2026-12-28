@@ -21,8 +21,12 @@ namespace ioh {
 
     class ContMargFile {
     public:
-        ContMargFile(const std::string &base, const std::string &prefix)
-        : tmpfolder(base), unique_prefix(prefix) {};
+        ContMargFile() : tmpfolder(""), unique_prefix("") {};
+        void init(const std::string &base, const std::string &prefix)
+        {
+            tmpfolder = base;
+            unique_prefix = prefix;
+        }
 
         void write(
                 double *data, int N, long targetid, int &fidx,
@@ -120,7 +124,7 @@ namespace ioh {
         }
     };
 
-    inline std::unique_ptr<ContMargFile> continuumMargFileHandler;
+    inline ContMargFile continuumMargFileHandler;
 }
 
 #endif

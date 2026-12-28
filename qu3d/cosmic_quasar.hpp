@@ -341,7 +341,7 @@ public:
         // -- core function
             double *rrmat = GL_RMAT[myomp::getThreadNum()].get();
             if (_rrmat)  rrmat = _rrmat.get();
-            else  ioh::continuumMargFileHandler->read(N, qFile->id, rrmat);
+            else  ioh::continuumMargFileHandler.read(N, qFile->id, rrmat);
 
             cblas_dsymv(CblasRowMajor, CblasUpper, N, 1.0,
                         rrmat, N, in, 1, 0, in_isig, 1);
@@ -368,7 +368,7 @@ public:
         // -- core function
             double *rrmat = GL_RMAT[myomp::getThreadNum()].get();
             if (_rrmat)  rrmat = _rrmat.get();
-            else  ioh::continuumMargFileHandler->read(N, qFile->id, rrmat);
+            else  ioh::continuumMargFileHandler.read(N, qFile->id, rrmat);
             cblas_dsymv(CblasRowMajor, CblasUpper, N, 1.0,
                         rrmat, N, input, 1, 0, in_isig, 1);
         // --
@@ -641,7 +641,7 @@ public:
         mxhelp::LAPACKE_sym_posdef_sqrt(ccov, N, uvecs[0].get(), rrmat);
         mxhelp::copyUpperToLower(ccov, N);
 
-        ioh::continuumMargFileHandler->write(ccov, N, qFile->id, fidx);
+        ioh::continuumMargFileHandler.write(ccov, N, qFile->id, fidx);
     }
 
     /* Within-sightline block of (alpha I + s^-1 [I + N^-1/2 G xi G N^-1/2]):

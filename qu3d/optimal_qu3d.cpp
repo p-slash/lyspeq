@@ -721,21 +721,20 @@ void Qu3DEstimator::_readNeighbors(const std::string &neighbors_file) {
 void Qu3DEstimator::_createRmatFiles(const std::string &prefix) {
     double t1 = mytime::timer.getTime(), t2 = 0;
     LOG::LOGGER.STD("Calculating R_D matrices for continuum marginalization. ");
-    ioh::continuumMargFileHandler = std::make_unique<ioh::ContMargFile>(
-            process::TMP_FOLDER, prefix);
+    ioh::continuumMargFileHandler.init(process::TMP_FOLDER, prefix);
 
     std::vector<int> q_fidx;
     std::vector<long> q_ids;
     size_t nquasars = quasars.size();
 
     if (mympi::this_pe == 0) {
-        ioh::continuumMargFileHandler->openAllWriters();
+        ioh::continuumMargFileHandler.openAllWriters();
 
         #pragma omp parallel for schedule(static, 8)
         for (auto &qso : quasars)
             qso->constructMarginalization(specifics::CONT_LOGLAM_MARG_ORDER);
 
-        ioh::continuumMargFileHandler->closeAllWriters();
+        ioh::continuumMargFileHandler.closeAllWriters();
 
         q_fidx.reserve(nquasars);  q_ids.reserve(nquasars);
         for (auto it = quasars.cbegin(); it != quasars.cend(); ++it) {
@@ -755,7 +754,7 @@ void Qu3DEstimator::_createRmatFiles(const std::string &prefix) {
         quasars[i]->fidx = q_fidx[i];
     }
 
-    ioh::continuumMargFileHandler->openAllReaders();
+    ioh::continuumMargFileHandler.openAllReaders();
     t2 = mytime::timer.getTime();
     LOG::LOGGER.STD("It took %.2f m.\n", t2 - t1);
 }
@@ -986,7 +985,7 @@ void Qu3DEstimator::multiplyCovVector(bool mesh_enabled) {
         for (auto &qso : quasars)
             qso->setInIsigWithMarg();
 
-        ioh::continuumMargFileHandler->rewind();
+        ioh::continuumMargFileHandler.rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - dt;
     }
@@ -1029,7 +1028,7 @@ void Qu3DEstimator::multiplyCovVector(bool mesh_enabled) {
             for (int i = 0; i < qso->N; ++i)
                 qso->out[i] += qso->in[i];
         }
-        ioh::continuumMargFileHandler->rewind();
+        ioh::continuumMargFileHandler.rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - tm1;
     }
@@ -1208,7 +1207,7 @@ void Qu3DEstimator::preconditionerSolution() {
                         0, qso->in, 1);
             qso->multIsigInVector();
         }
-        ioh::continuumMargFileHandler->rewind();
+        ioh::continuumMargFileHandler.rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - dt;
     }
@@ -1256,7 +1255,7 @@ void Qu3DEstimator::conjugateGradientDescent() {
             std::swap(qso->truth, qso->in_isig);
             preconditioner(qso, qso->truth, qso->in);
         }
-        ioh::continuumMargFileHandler->rewind();
+        ioh::continuumMargFileHandler.rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - dt;
     }
@@ -1349,7 +1348,7 @@ endconjugateGradientDescent:
             std::copy_n(qso->in_isig, qso->N, qso->in);
             qso->multIsigInVector();
         }
-        ioh::continuumMargFileHandler->rewind();
+        ioh::continuumMargFileHandler.rewind();
         ++timings["Marg"].first;
         timings["Marg"].second += mytime::timer.getTime() - tm1;
     }
