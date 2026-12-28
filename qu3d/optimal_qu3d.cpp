@@ -1,4 +1,4 @@
-#include <unordered_map>
+#include <map>
 #include <sys/resource.h>
 
 // Used in extra.cpp
@@ -821,7 +821,9 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     max_conj_grad_steps = config.getInteger("MaxConjGradSteps");
     predeconvolve_cic_window = config.getInteger("DeconvolveCICWindow") > 0;
     int use_tsc_interpolation = config.getInteger("UseTscInterpolation") > 0;
-    RINTERP_NTHREADS = std::max(1, config.getInteger("ReverseInterpolationThreadNum"));
+    RINTERP_NTHREADS = std::clamp(
+        config.getInteger("ReverseInterpolationThreadNum"),
+        1, myomp::getMaxNumThreads());
     max_monte_carlos = config.getInteger("MaxMonteCarlos");
     mock_grid_res_factor = config.getInteger("MockGridResolutionFactor");
     test_gaussian_field = config.getInteger("TestGaussianField") > 0;
@@ -884,6 +886,9 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     _readQSOFiles(flist, findir);
 
     bins::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
+    if (bins::USE_PP_DERIVATIVES && !p3d_model->spectro_off)
+        throw std::invalid_argument(
+            "UsePpDerivatives requires SpectrographCorrection to be OFF.");
     bins::setBinningFunctions(
         config.getInteger("PowerSpectrumBinningMethod"),
         config.getInteger("EstimateKtoNPower"));

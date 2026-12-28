@@ -120,7 +120,7 @@ namespace ioh {
         }
     };
 
-    extern std::unique_ptr<ContMargFile> continuumMargFileHandler;
+    inline std::unique_ptr<ContMargFile> continuumMargFileHandler;
 }
 
 #endif
