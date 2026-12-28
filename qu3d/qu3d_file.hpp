@@ -60,13 +60,9 @@ namespace ioh {
 
     class ConvergenceFile {
     public:
-        ConvergenceFile(const std::string &base) {
-            status = 0; fits_file = nullptr; num_ext = 0;
-
+        ConvergenceFile(const std::string &base) : num_ext(0) {
             if (mympi::this_pe != 0) return;
-
             std::string out_fname = "!" + base + "-convergence.fits";
-
             fitsfile_ptr = create_unique_fitsfile_ptr(out_fname);
             fits_file.set(fitsfile_ptr.get());
         }
@@ -116,7 +112,7 @@ namespace ioh {
         }
     private:
         std::vector<double> conv_vec;
-        int status, num_ext;
+        int num_ext;
         unique_fitsfile_ptr fitsfile_ptr;
         FitsFileSlim fits_file;
     };
