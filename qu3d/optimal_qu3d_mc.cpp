@@ -748,9 +748,8 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
        matrix R (R_D). b2 = x^T . W^T . Qk' . W . x needs
        C^-1 . M . W^T = C^-1, which holds for W = M^-1 and W = R . M^-1.
        We use the latter, because it also removes the noise due to the
-       continuum templates from b2. The order matters: R . M^-1 . R of
-       preconditionerSolution does not satisfy this condition, so it cannot
-       be used for b2.
+       continuum templates from b2. The order matters: R . M^-1 . R does not
+       satisfy this condition.
 
        For correct Response matrix b2 should be computed using the full
        derivative matrix in Qk'.

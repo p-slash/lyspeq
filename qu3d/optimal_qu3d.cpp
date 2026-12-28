@@ -1192,28 +1192,17 @@ std::function<
 
 
 void Qu3DEstimator::preconditionerSolution() {
+    /* Exact solution for the block-diagonal covariance, including continuum
+       marginalization. Does not read R_D files. */
     double dt = mytime::timer.getTime();
+    const int marg_order =
+        CONT_MARG_ENABLED ? specifics::CONT_LOGLAM_MARG_ORDER : -1;
 
-    if (CONT_MARG_ENABLED) {
-        /* Marginalize, initial guess, marginalize */
-        #pragma omp parallel for schedule(static, 8)
-        for (auto &qso : quasars) {
-            double *rrmat = qso->multInputWithMarg(qso->truth);
-            qso->multInvCov<BDScale::Total>(p3d_model.get(), qso->in_isig, qso->search.get());
-            cblas_dsymv(CblasRowMajor, CblasUpper, qso->N, 1.0,
-                        rrmat, qso->N, qso->search.get(), 1,
-                        0, qso->in, 1);
-            qso->multIsigInVector();
-        }
-        ++timings["Marg"].first;
-        timings["Marg"].second += mytime::timer.getTime() - dt;
-    }
-    else {
-        #pragma omp parallel for schedule(dynamic, 4)
-        for (auto &qso : quasars) {
-            qso->multInvCov<BDScale::Total>(p3d_model.get(), qso->truth, qso->in);
-            qso->multIsigInVector();
-        }
+    #pragma omp parallel for schedule(dynamic, 4)
+    for (auto &qso : quasars) {
+        qso->multInvCovExactMarg<BDScale::Total>(
+            p3d_model.get(), qso->truth, qso->in, marg_order);
+        qso->multIsigInVector();
     }
 
     ++timings["CGD"].first;
