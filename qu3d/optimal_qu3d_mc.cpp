@@ -734,12 +734,19 @@ void Qu3DEstimator::estimateFisherFromRndDeriv() {
 
 
 void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
-    /* b1 = z^T . C^-1 . Qk . C^-1 . z, define E = C^-1 . Qk . C^-1
+    /* b1 = z^T . C^-1 . Qk . C^-1 . z, define Ek = C^-1 . Qk . C^-1
        b2 = z^T . Qk' . z
-       Tr[C^-1 . Qk . C^-1 . Qk'] = <b1^T . b2>
+       <z^T . C^-1 . Qk . C^-1 . z . z^T . Qk' . z>
+            = Tr[Ek] . Tr[Qk'] + 2 Tr[Ek . Qk']
+       Tr[Ek . Qk'] = 1/2 (<b1_k b2_k'> - <b1_k> <b2_k'>)
        Use same z for b1 and b2. 
        For correct Response matrix b2 should be computed using the full
        derivative matrix in Qk'.
+       Note the fourth moment correction only disappears if z is standard Gaussian.
+       For z = +-1, the fourth moment is 1, and the correction is -2 Sum_i Ek_ii Qk'_ii
+
+       F_kk' = 1/2 Tr[ C^-1 . Qk . C^-1 . Qk'] = 1/2 Tr[Ek . Qk']
+             = 1/4 (<b1_k b2_k'> - <b1_k> <b2_k'>)
     */
     verbose = false;
     mc1 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
@@ -751,11 +758,13 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
 
     Progress prog_tracker(max_monte_carlos, 10);
     for (; mch_zEz.nmc <= max_monte_carlos; ++mch_zEz.nmc, ++mch_zQz.nmc) {
-        /* Generate z = +-1 per forest. No antithetic pairs: the estimate
-           is even in z, so -z would repeat the same sample. */
+        /* Generate z = standard normal per forest. This eliminates the fourth
+        moment correction in the Fisher estimator.
+        No antithetic pairs: the estimate is even in z, so -z would repeat
+        the same sample. */
         #pragma omp parallel for
         for (auto &qso : quasars) {
-            rngs[myomp::getThreadNum()].fillVectorOnes(qso->sc_eta, qso->N);
+            rngs[myomp::getThreadNum()].fillVectorNormal(qso->sc_eta, qso->N);
             // CGD as implemented takes in N^-1/2 . r
             mxhelp::vector_multiply(qso->N, qso->sc_eta, qso->isig, qso->truth);
         }
