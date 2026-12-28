@@ -249,9 +249,7 @@ public:
     void write();
 
     /* Execute all enabled estimation operations in sequence. */
-    void executeEnabledEstimations() {
-        for (const auto& fnc : operations) fnc();
-    }
+    void executeEnabledEstimations();
 };
 
 #endif

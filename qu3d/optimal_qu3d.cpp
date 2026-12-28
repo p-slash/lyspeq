@@ -26,37 +26,47 @@ int RINTERP_NTHREADS = 3;
 
 #define KMAX_EDGE bins::KBAND_EDGES[bins::NUMBER_OF_K_BANDS]
 
-/* Timing map */
-std::map<std::string, std::pair<int, double>> timings{
-    {"interpReverse", std::make_pair(0, 0.0)},
-    {"interpForward", std::make_pair(0, 0.0)},
-    {"CGD", std::make_pair(0, 0.0)},
-    {"mDeriv", std::make_pair(0, 0.0)},
-    {"mDerivBD", std::make_pair(0, 0.0)},
-    {"mDerivPP", std::make_pair(0, 0.0)},
-    {"mCov", std::make_pair(0, 0.0)}, {"mCovPP", std::make_pair(0, 0.0)},
-    {"GenGauss", std::make_pair(0, 0.0)}, {"mIpH", std::make_pair(0, 0.0)},
-    {"cgdIpH", std::make_pair(0, 0.0)}, {"Marg", std::make_pair(0, 0.0)}
-};
+namespace {
+    std::map<std::string, std::pair<int, double>> timings{
+        {"interpReverse", std::make_pair(0, 0.0)},
+        {"interpForward", std::make_pair(0, 0.0)},
+        {"CGD", std::make_pair(0, 0.0)},
+        {"mDeriv", std::make_pair(0, 0.0)},
+        {"mDerivBD", std::make_pair(0, 0.0)},
+        {"mDerivPP", std::make_pair(0, 0.0)},
+        {"mCov", std::make_pair(0, 0.0)}, {"mCovPP", std::make_pair(0, 0.0)},
+        {"GenGauss", std::make_pair(0, 0.0)}, {"mIpH", std::make_pair(0, 0.0)},
+        {"cgdIpH", std::make_pair(0, 0.0)}, {"Marg", std::make_pair(0, 0.0)}
+    };
 
-/* Internal variables */
-/* Peak resident set size of this process in MB. */
-double peakRssMB() {
-    struct rusage usage;
-    getrusage(RUSAGE_SELF, &usage);
-    #ifdef __APPLE__
-    return usage.ru_maxrss / (1024.0 * 1024.0);  // bytes
-    #else
-    return usage.ru_maxrss / 1024.0;  // kilobytes
-    #endif
+    /* Peak resident set size of this process in MB. */
+    double peakRssMB() {
+        struct rusage usage;
+        getrusage(RUSAGE_SELF, &usage);
+        #ifdef __APPLE__
+        return usage.ru_maxrss / (1024.0 * 1024.0);  // bytes
+        #else
+        return usage.ru_maxrss / 1024.0;  // kilobytes
+        #endif
+    }
+    void logTimings() {
+        LOG::LOGGER.STD("Total time statistics:\n");
+        for (const auto &[key, value] : timings) {
+            if (value.first == 0)
+                continue;
+            LOG::LOGGER.STD(
+                "%s: %.2e mins / %d calls\n",
+                key.c_str(), value.second, value.first);
+        }
+        LOG::LOGGER.STD("Peak RSS: %.0f MB\n", peakRssMB());
+    }
+    /* Internal variables */
+    const fidcosmo::FlatLCDM *cosmo;
+    std::unique_ptr<fidcosmo::ArinyoP3DModel> p3d_model;
+
+    bool verbose = true, CONT_MARG_ENABLED = false;
+    constexpr bool INPLACE_FFT = true;
 }
-
-const fidcosmo::FlatLCDM *cosmo;
-std::unique_ptr<fidcosmo::ArinyoP3DModel> p3d_model;
-std::unique_ptr<ioh::ContMargFile> ioh::continuumMargFileHandler;
-
-bool verbose = true, CONT_MARG_ENABLED = false;
-constexpr bool INPLACE_FFT = true;
 
 // Binning functions for Pell(k)
 namespace bins {
@@ -257,19 +267,6 @@ void logCosmoDist() {};
 void logCosmoHubble() {};
 void logPmodel() {};
 #endif
-
-
-void logTimings() {
-    LOG::LOGGER.STD("Total time statistics:\n");
-    for (const auto &[key, value] : timings) {
-        if (value.first == 0)
-            continue;
-        LOG::LOGGER.STD(
-            "%s: %.2e mins / %d calls\n",
-            key.c_str(), value.second, value.first);
-    }
-    LOG::LOGGER.STD("Peak RSS: %.0f MB\n", peakRssMB());
-}
 
 
 inline bool hasConverged(
@@ -1557,7 +1554,6 @@ void Qu3DEstimator::estimatePower() {
 
     result_file->write(raw_power.get(), bins::NUMBER_OF_P_BANDS, "FPOWER");
     result_file->flush();
-    logTimings();
 }
 
 
@@ -1657,3 +1653,10 @@ void Qu3DEstimator::write() {
 #include "qu3d/optimal_qu3d_mesh.cpp"
 #include "qu3d/optimal_qu3d_mc.cpp"
 #include "qu3d/optimal_qu3d_extra.cpp"
+
+void Qu3DEstimator::executeEnabledEstimations() {
+    for (const auto& fnc : operations) {
+        fnc();
+        logTimings();
+    }
+}

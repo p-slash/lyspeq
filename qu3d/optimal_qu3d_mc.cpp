@@ -513,8 +513,6 @@ void Qu3DEstimator::estimateTotalBiasDirect() {
         if (converged)
             break;
     }
-
-    logTimings();
 }
 
 void Qu3DEstimator::estimateTotalBiasMc() {
@@ -552,8 +550,6 @@ void Qu3DEstimator::estimateTotalBiasMc() {
         if (converged)
             break;
     }
-
-    logTimings();
 }
 
 
@@ -660,8 +656,6 @@ void Qu3DEstimator::estimateNoiseBiasMc() {
         if (converged)
             break;
     }
-
-    logTimings();
 }
 
 
@@ -917,7 +911,6 @@ void Qu3DEstimator::estimateFisherDirect() {
     }
 
     cblas_dscal(bins::FISHER_SIZE, 0.5, fisher.get(), 1);
-    logTimings();
 }
 
 #undef CONTINUE_CONDITION
