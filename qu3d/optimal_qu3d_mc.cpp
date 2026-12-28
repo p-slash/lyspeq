@@ -728,51 +728,76 @@ void Qu3DEstimator::estimateFisherFromRndDeriv() {
 
 
 void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
-    /* b1 = z^T . C^-1 . Qk . C^-1 . z, define Ek = C^-1 . Qk . C^-1
-       b2 = z^T . Qk' . z
-       <z^T . C^-1 . Qk . C^-1 . z . z^T . Qk' . z>
-            = Tr[Ek] . Tr[Qk'] + 2 Tr[Ek . Qk']
-       Tr[Ek . Qk'] = 1/2 (<b1_k b2_k'> - <b1_k> <b2_k'>)
-       Use same z for b1 and b2. 
-       For correct Response matrix b2 should be computed using the full
-       derivative matrix in Qk'.
-       Note the fourth moment correction only disappears if z is standard Gaussian.
-       For z = +-1, the fourth moment is 1, and the correction is -2 Sum_i Ek_ii Qk'_ii
+    /* Draw x from the block-diagonal covariance M: x = M^1/2 . z, where z is
+       standard normal.
+       b1 = x^T . C^-1 . Qk . C^-1 . x, define Ek = C^-1 . Qk . C^-1
+       b2 = x^T . W . Qk' . W . x
+       where W = M^-1 (or its continuum marginalized version, see below).
+       <b1_k b2_k'> - <b1_k> <b2_k'> = 2 Tr[Ek . M . W . Qk' . W . M]
+                                     = 2 Tr[Ek . Qk']
+       Use same x for b1 and b2.
 
        F_kk' = 1/2 Tr[ C^-1 . Qk . C^-1 . Qk'] = 1/2 Tr[Ek . Qk']
              = 1/4 (<b1_k b2_k'> - <b1_k> <b2_k'>)
+
+       The result does not depend on M, but the noise does. White x (M = I)
+       makes b2 noisy at k' where C is large or marginalized. b1 and b2 are
+       most correlated when M is close to C.
+
+       Continuum marginalization: C^-1 . T = 0 for the templates T. We need
+       C^-1 . M . W = C^-1, which holds for M^-1 and for
+           W = M^-1 - M^-1 . T . (T^T . M^-1 . T)^-1 . T^T . M^-1.
+       We use the latter, because it also removes the noise due to T from b2.
+       Note preconditionerSolution does not satisfy this condition when
+       marginalization is on, so it cannot be used for b2.
+
+       For correct Response matrix b2 should be computed using the full
+       derivative matrix in Qk'.
+       z must be standard Gaussian. Otherwise, the covariance has a fourth
+       moment correction, e.g. for z = +-1 it is
+       -2 Sum_i (M^1/2 Ek M^1/2)_ii (M^1/2 W Qk' W M^1/2)_ii.
     */
     verbose = false;
     mc1 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     mc2 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
 
-    // Direct estimation first.
-    LOG::LOGGER.STD("Estimating z^T.C^-1.Qk.C^-1.z and z^T.Qk'.z.\n");
+    // C = M without CG and marginalization. Then, b1 = b2.
+    const bool same_traces = (max_conj_grad_steps <= 0) && !CONT_MARG_ENABLED;
+    const int marg_order =
+        CONT_MARG_ENABLED ? specifics::CONT_LOGLAM_MARG_ORDER : -1;
+
+    LOG::LOGGER.STD("Estimating x^T.C^-1.Qk.C^-1.x and x^T.W.Qk'.W.x "
+                    "with block-diagonal randoms.\n");
+    // zEz: b1, zQz: b2
     MCHandle mch_zEz("zEz_MCS-"), mch_zQz("zQz_MCS-");
 
     Progress prog_tracker(max_monte_carlos, 10);
     for (; mch_zEz.nmc <= max_monte_carlos; ++mch_zEz, ++mch_zQz) {
-        /* Generate z = standard normal per forest. This eliminates the fourth
-        moment correction in the Fisher estimator.
-        No antithetic pairs: the estimate is even in z, so -z would repeat
+        /* truth = N^-1/2 . x, which is what CGD takes in.
+        No antithetic pairs: the estimate is even in x, so -x would repeat
         the same sample. */
-        #pragma omp parallel for
+        #pragma omp parallel for schedule(dynamic, 4)
         for (auto &qso : quasars) {
-            rngs[myomp::getThreadNum()].fillVectorNormal(qso->sc_eta, qso->N);
-            // CGD as implemented takes in N^-1/2 . r
-            mxhelp::vector_multiply(qso->N, qso->sc_eta, qso->isig, qso->truth);
-        }
-        /* calculate Cinv . delta into y */
-        conjugateGradientDescent();
+            qso->blockRandom<BDScale::Total>(
+                rngs[myomp::getThreadNum()], p3d_model.get());
 
-        /* Evolve with Z, save C^-1 . v (in) into mesh  & FFT */
+            if (same_traces)  continue;
+            qso->multInvCovExactMarg<BDScale::Total>(
+                p3d_model.get(), qso->truth, qso->in, marg_order);
+            qso->multIsigInVector();
+        }
+
+        /* b2 comes first, because CGD modifies truth with marginalization. */
+        if (!same_traces)
+            multiplyDerivVectors(mc1.get(), mc2.get(), mch_zQz.getLocalMcs());
+
+        /* calculate C^-1 . x into *in */
+        conjugateGradientDescent();
         multiplyDerivVectors(mc1.get(), mc2.get(), mch_zEz.getLocalMcs());
 
-        #pragma omp parallel for
-        for (auto &qso : quasars)
-            std::copy_n(qso->sc_eta, qso->N, qso->in);
-
-        multiplyDerivVectors(mc1.get(), mc2.get(), mch_zQz.getLocalMcs());
+        if (same_traces)
+            std::copy_n(mch_zEz.getLocalMcs(), bins::NUMBER_OF_P_BANDS,
+                        mch_zQz.getLocalMcs());
 
         ++prog_tracker;
         CONTINUE_CONDITION(mch_zEz.nmc)
