@@ -507,7 +507,7 @@ public:
             }
             return;
         }
-        cblas_dtrmv(CblasRowMajor, CblasUpper, CblasNoTrans, CblasNonUnit,
+        cblas_dtrmv(CblasRowMajor, CblasUpper, CblasTrans, CblasNonUnit,
                     N, ccov, N, truth, 1);
     }
 
