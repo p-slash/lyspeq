@@ -1,3 +1,4 @@
+constexpr int M_MCS = 5;
 void Qu3DEstimator::multiplyAsVector(double m, double s) {
     /* m I + s^-1 [I . mix + (N^-1/2 G^1/2) (S_S) (G^1/2 N^-1/2)]
        (m + mix / s) I + s^-1 (N^-1/2 G^1/2) (S_S) (G^1/2 N^-1/2)
@@ -400,7 +401,6 @@ bool Qu3DEstimator::_syncMonteCarlo(
 
 
 void Qu3DEstimator::estimateTotalBiasDirect() {
-    constexpr int M_MCS = 5;
     verbose = false;
     mc1 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     mc2 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
@@ -465,8 +465,6 @@ void Qu3DEstimator::estimateTotalBiasDirect() {
 void Qu3DEstimator::estimateTotalBiasMc() {
     /* Saves every Monte Carlo simulation. The results need to be
        post-processed to get the Fisher matrix. */
-    constexpr int M_MCS = 5;
-
     mc1 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     mc2 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     int nmc = 1;
@@ -521,7 +519,6 @@ void Qu3DEstimator::estimateTotalBiasMc() {
 
 
 void Qu3DEstimator::testCovSqrt() {
-    constexpr int M_MCS = 5;
     double yTy = 0, xTHx = 0, xTx = 0;
     int status = 0;
 
@@ -707,7 +704,6 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
        For correct Response matrix b2 should be computed using the full
        derivative matrix in Qk'.
     */
-    constexpr int M_MCS = 5;
     verbose = false;
     mc1 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     mc2 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
