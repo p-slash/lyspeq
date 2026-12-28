@@ -53,8 +53,22 @@ namespace ioh {
 
         void openAllReaders() {
             file_readers.reserve(myomp::getMaxNumThreads());
-            for (int i = 0; i < myomp::getMaxNumThreads(); ++i)
-                file_readers.push_back(_openFile(i, "rb"));
+            reader_file_sizes.reserve(myomp::getMaxNumThreads());
+            for (int i = 0; i < myomp::getMaxNumThreads(); ++i) {
+                auto fptr = _openFile(i, "rb");
+                if (std::fseek(fptr.get(), 0, SEEK_END) != 0)
+                    throw std::runtime_error(
+                        "ERROR in ContMargFile::openAllReaders::fseek");
+
+                long file_size = std::ftell(fptr.get());
+                if (file_size < 0)
+                    throw std::runtime_error(
+                        "ERROR in ContMargFile::openAllReaders::ftell");
+
+                std::rewind(fptr.get());
+                file_readers.push_back(std::move(fptr));
+                reader_file_sizes.push_back(file_size);
+            }
         }
 
         void openAllWriters() {
@@ -64,7 +78,10 @@ namespace ioh {
         }
 
         void closeAllWriters() { file_writers.clear(); }
-        void closeAllReaders() { file_readers.clear(); }
+        void closeAllReaders() {
+            file_readers.clear();
+            reader_file_sizes.clear();
+        }
 
         void rewind() {
             for (auto &fptr : file_readers)
@@ -72,7 +89,14 @@ namespace ioh {
         }
 
         void read(int N, long targetid, double *out) {
-            std::FILE *fptr = file_readers[myomp::getThreadNum()].get();
+            int fidx = myomp::getThreadNum();
+            std::FILE *fptr = file_readers[fidx].get();
+            // long position = std::ftell(fptr);
+            // if (position < 0)
+            //     throw std::runtime_error("ERROR in ContMargFile::read::ftell");
+            if (std::ftell(fptr) == reader_file_sizes[fidx])
+                std::rewind(fptr);
+
             int n;  long id;
 
             #ifdef DEBUG_IO
@@ -110,6 +134,7 @@ namespace ioh {
     private:
         std::string tmpfolder, unique_prefix;
         std::vector<unique_file_ptr> file_writers, file_readers;
+        std::vector<long> reader_file_sizes;
 
         unique_file_ptr _openFile(int fidx, const char *mode) {
             std::string fname = getFname(fidx);
