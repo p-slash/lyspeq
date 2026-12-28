@@ -27,11 +27,14 @@ int RINTERP_NTHREADS = 3;
 #define KMAX_EDGE bins::KBAND_EDGES[bins::NUMBER_OF_K_BANDS]
 
 /* Timing map */
-std::unordered_map<std::string, std::pair<int, double>> timings{
-    {"rInterp", std::make_pair(0, 0.0)}, {"interp", std::make_pair(0, 0.0)},
-    {"CGD", std::make_pair(0, 0.0)}, {"mDeriv", std::make_pair(0, 0.0)},
+std::map<std::string, std::pair<int, double>> timings{
+    {"interpReverse", std::make_pair(0, 0.0)},
+    {"interpForward", std::make_pair(0, 0.0)},
+    {"CGD", std::make_pair(0, 0.0)},
+    {"mDeriv", std::make_pair(0, 0.0)},
     {"mDerivBD", std::make_pair(0, 0.0)},
-    {"mCov", std::make_pair(0, 0.0)}, {"PPcomp", std::make_pair(0, 0.0)},
+    {"mDerivPP", std::make_pair(0, 0.0)},
+    {"mCov", std::make_pair(0, 0.0)}, {"mCovPP", std::make_pair(0, 0.0)},
     {"GenGauss", std::make_pair(0, 0.0)}, {"mIpH", std::make_pair(0, 0.0)},
     {"cgdIpH", std::make_pair(0, 0.0)}, {"Marg", std::make_pair(0, 0.0)}
 };
@@ -258,10 +261,13 @@ void logPmodel() {};
 
 void logTimings() {
     LOG::LOGGER.STD("Total time statistics:\n");
-    for (const auto &[key, value] : timings)
+    for (const auto &[key, value] : timings) {
+        if (value.first == 0)
+            continue;
         LOG::LOGGER.STD(
             "%s: %.2e mins / %d calls\n",
             key.c_str(), value.second, value.first);
+    }
     LOG::LOGGER.STD("Peak RSS: %.0f MB\n", peakRssMB());
 }
 
@@ -956,8 +962,8 @@ void Qu3DEstimator::multParticleComp(bool neighbors_only) {
         qso->multCovNeighbors(p3d_model.get(), effective_chi, !neighbors_only);
 
     dt = mytime::timer.getTime() - t1;
-    ++timings["PPcomp"].first;
-    timings["PPcomp"].second += dt;
+    ++timings["mCovPP"].first;
+    timings["mCovPP"].second += dt;
 
     if (verbose)
         LOG::LOGGER.STD("    multParticleComp took %.2f s.\n", 60.0 * dt);
@@ -1477,10 +1483,14 @@ void Qu3DEstimator::multiplyDerivVectors(
 
     /* Short-range part between different sightlines. */
     if (bins::USE_PP_DERIVATIVES) {
+        double dtpp = mytime::timer.getTime();
         const int nmax = bins::NUMBER_OF_P_BANDS;
         #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 1)
         for (auto &qso : quasars)
             qso->multPpDerivative(p3d_model.get(), lout);
+        dtpp = mytime::timer.getTime() - dtpp;
+        ++timings["mDerivPP"].first;
+        timings["mDerivPP"].second += dtpp;
     }
 
     if (o2 != nullptr) {

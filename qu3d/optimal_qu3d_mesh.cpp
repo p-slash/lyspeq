@@ -116,8 +116,8 @@ void _reverseInterpolate(
     }
 
     dt = mytime::timer.getTime() - dt;
-    ++timings["rInterp"].first;
-    timings["rInterp"].second += dt;
+    ++timings["interpReverse"].first;
+    timings["interpReverse"].second += dt;
 }
 
 
@@ -200,8 +200,8 @@ void Qu3DEstimator::multMeshCompYamamoto() {
 
     t2 = mytime::timer.getTime();
     t_interp += t2 - dt;
-    timings["interp"].first += n_interp + 1;
-    timings["interp"].second += t_interp;
+    timings["interpForward"].first += n_interp + 1;
+    timings["interpForward"].second += t_interp;
 
     if (verbose)
         LOG::LOGGER.STD("    multMeshCompYamamoto took %.2f s.\n", 60.0 * (t2 - t1));
@@ -221,8 +221,8 @@ void Qu3DEstimator::multMeshComp() {
         qso->interpMesh2Out(mesh);
 
     t2 = mytime::timer.getTime();
-    ++timings["interp"].first;
-    timings["interp"].second += t2 - dt;
+    ++timings["interpForward"].first;
+    timings["interpForward"].second += t2 - dt;
 
     if (verbose)
         LOG::LOGGER.STD("    multMeshComp took %.2f s.\n", 60.0 * (t2 - t1));
