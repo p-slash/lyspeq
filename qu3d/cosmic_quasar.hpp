@@ -415,7 +415,7 @@ public:
        so that the BD derivative is
            outbins[ell * Nk + ik] = T.contract(H) / (2 pi^2).
        The contraction is linear and the same for every quasar, so callers
-       sum H over quasars and contract once (Qu3DEstimator::subtractDerivBD).
+       sum H over quasars and contract once (Qu3DEstimator::addDerivBD).
        in is multiplied by growth in multiplyDerivVectors. */
     void histogramBD(const RadialDerivTable &T, double *H) const {
         double w[4];

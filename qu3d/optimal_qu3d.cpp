@@ -921,7 +921,7 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     radius *= rscale_factor;
 
     std::string neighbors_file = config.get("NeighborsCache");
-    if (pp_enabled) {
+    if (pp_enabled || bins::USE_PP_DERIVATIVES) {
         if (mympi::this_pe == 0) {
             if (neighbors_file.empty())  _findNeighbors();
             else  _readNeighbors(neighbors_file);
@@ -939,8 +939,9 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     if (CONT_MARG_ENABLED && !end_imm)
         _createRmatFiles(unique_prefix);
     
-    /* PP derivatives make the estimator cross-sightline only: the
-       long-range mesh part must have its within-sightline pairs removed. */
+    /* Within-sightline (BD) table. It is subtracted from the mesh if
+       SubtractBDDerivatives is on. Otherwise, PP derivatives need it to add
+       the short-range part that the mesh does not carry. */
     bins::SUBTRACT_BD_DERIVATIVES = config.getInteger("SubtractBDDerivatives") > 0;
     if (bins::SUBTRACT_BD_DERIVATIVES || bins::USE_PP_DERIVATIVES)
         constructDerivTableBD();
@@ -1419,7 +1420,7 @@ void Qu3DEstimator::multDerivMatrixVec(int i) {
 
     mesh.rawFftK2X();
 
-    if (!deriv_bd_table.empty()) {
+    if (bins::SUBTRACT_BD_DERIVATIVES) {
         // Will need the input +- 1 x growth here which is in residual
         #pragma omp parallel for schedule(dynamic, 4)
         for (auto &qso : quasars)
@@ -1463,7 +1464,7 @@ void Qu3DEstimator::multiplyDerivVectors(
             qso->in[i] *= qso->growth[i];
     }
 
-    /* Mesh part first: it rescales lout and subtracts the within-sightline
+    /* Mesh part first: it rescales lout. It includes the within-sightline
        pairs. With PP derivatives, it is the long-range part only. */
     if (use_yamamoto) {
         if (other != nullptr)
@@ -1476,10 +1477,17 @@ void Qu3DEstimator::multiplyDerivVectors(
         multiplyDerivVectorsMesh(lout, other);
     }
 
-    // Subtract the same-sightline contributions: Cross-forest estimator if
-    // MaxConjGradSteps is 0 (BlockDiagonal Solution)
+    /* Within-sightline (BD) pairs:
+       - SubtractBDDerivatives: remove what the mesh carries (long-range part
+         with PP derivatives, total otherwise). No BD term remains.
+         Cross-forest estimator if MaxConjGradSteps is 0 (BlockDiagonal
+         Solution).
+       - Otherwise, with PP derivatives: add the short-range part, such that
+         the mesh + BD is the total. */
     if (bins::SUBTRACT_BD_DERIVATIVES)
-        subtractDerivBD(lout);
+        addDerivBD(lout, -1.0);
+    else if (bins::USE_PP_DERIVATIVES)
+        addDerivBD(lout, 1.0);
 
     /* Short-range part between different sightlines. */
     if (bins::USE_PP_DERIVATIVES) {
@@ -1506,7 +1514,8 @@ void Qu3DEstimator::multiplyDerivVectors(
 }
 
 
-void Qu3DEstimator::subtractDerivBD(double *mesh_estimate) {
+void Qu3DEstimator::addDerivBD(double *mesh_estimate, double sign) {
+    /* mesh_estimate += sign * (within-sightline term from deriv_bd_table) */
     static auto _lout = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     double dt = mytime::timer.getTime();
     double *lout = _lout.get();
@@ -1529,7 +1538,7 @@ void Qu3DEstimator::subtractDerivBD(double *mesh_estimate) {
     cblas_dscal(bins::NUMBER_OF_P_BANDS, 1.0 / (2.0 * MY_PI * MY_PI), lout, 1);
 
     for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i)
-        mesh_estimate[i] -= lout[i];
+        mesh_estimate[i] += sign * lout[i];
 
     dt = mytime::timer.getTime() - dt;
     ++timings["mDerivBD"].first;

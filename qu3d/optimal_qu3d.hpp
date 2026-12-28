@@ -22,7 +22,8 @@
  *   DeconvolveCICWindow: If >0, deconvolve CIC or TSC kernels.
  *   TurnOnPpCovariance: Enable particle-particle covariance if >0.
  *   NumberOfMultipoles: Number of multipole moments to estimate.
- *   SubtractBDDerivatives: If >0, subtract block-diagonal derivatives.
+ *   SubtractBDDerivatives: If >0, subtract block-diagonal derivatives,
+ *      with or without UsePpDerivatives. If <=0, they are always included.
  *      This is the cross-forest estimator when used with block-diagonal
  *      estimator (preconditioner only, no CG iterations). See MaxConjGradSteps.
  *   MaxConjGradSteps: Maximum conjugate gradient steps.
@@ -228,7 +229,8 @@ public:
     /* Same as multiplyDerivVectorsMesh with the Legendre weight evaluated
        with each pixel's own line of sight: P_2ell(k^ . x^). */
     void multiplyDerivVectorsMeshYamamoto(double *lout);
-    void subtractDerivBD(double *mesh_estimate);
+    /* Adds sign x within-sightline (BD) derivatives using deriv_bd_table. */
+    void addDerivBD(double *mesh_estimate, double sign);
 
     /* Returns -1 for zero-curvature check */
     double updateY(double residual_norm2, bool check_curvature=false);
