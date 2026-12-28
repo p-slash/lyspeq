@@ -731,9 +731,9 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
     /* Draw x from the block-diagonal covariance M: x = M^1/2 . z, where z is
        standard normal.
        b1 = x^T . C^-1 . Qk . C^-1 . x, define Ek = C^-1 . Qk . C^-1
-       b2 = x^T . W . Qk' . W . x
+       b2 = x^T . W^T . Qk' . W . x
        where W = M^-1 (or its continuum marginalized version, see below).
-       <b1_k b2_k'> - <b1_k> <b2_k'> = 2 Tr[Ek . M . W . Qk' . W . M]
+       <b1_k b2_k'> - <b1_k> <b2_k'> = 2 Tr[Ek . M . W^T . Qk' . W . M]
                                      = 2 Tr[Ek . Qk']
        Use same x for b1 and b2.
 
@@ -744,18 +744,19 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
        makes b2 noisy at k' where C is large or marginalized. b1 and b2 are
        most correlated when M is close to C.
 
-       Continuum marginalization: C^-1 . T = 0 for the templates T. We need
-       C^-1 . M . W = C^-1, which holds for M^-1 and for
-           W = M^-1 - M^-1 . T . (T^T . M^-1 . T)^-1 . T^T . M^-1.
-       We use the latter, because it also removes the noise due to T from b2.
-       Note preconditionerSolution does not satisfy this condition when
-       marginalization is on, so it cannot be used for b2.
+       Continuum marginalization: C^-1 . R = C^-1 for the saved projection
+       matrix R (R_D). b2 = x^T . W^T . Qk' . W . x needs
+       C^-1 . M . W^T = C^-1, which holds for W = M^-1 and W = R . M^-1.
+       We use the latter, because it also removes the noise due to the
+       continuum templates from b2. The order matters: R . M^-1 . R of
+       preconditionerSolution does not satisfy this condition, so it cannot
+       be used for b2.
 
        For correct Response matrix b2 should be computed using the full
        derivative matrix in Qk'.
        z must be standard Gaussian. Otherwise, the covariance has a fourth
        moment correction, e.g. for z = +-1 it is
-       -2 Sum_i (M^1/2 Ek M^1/2)_ii (M^1/2 W Qk' W M^1/2)_ii.
+       -2 Sum_i (M^1/2 Ek M^1/2)_ii (M^1/2 W^T Qk' W M^1/2)_ii.
     */
     verbose = false;
     mc1 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
@@ -763,10 +764,8 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
 
     // C = M without CG and marginalization. Then, b1 = b2.
     const bool same_traces = (max_conj_grad_steps <= 0) && !CONT_MARG_ENABLED;
-    const int marg_order =
-        CONT_MARG_ENABLED ? specifics::CONT_LOGLAM_MARG_ORDER : -1;
 
-    LOG::LOGGER.STD("Estimating x^T.C^-1.Qk.C^-1.x and x^T.W.Qk'.W.x "
+    LOG::LOGGER.STD("Estimating x^T.C^-1.Qk.C^-1.x and x^T.W^T.Qk'.W.x "
                     "with block-diagonal randoms.\n");
     // zEz: b1, zQz: b2
     MCHandle mch_zEz("zEz_MCS-"), mch_zQz("zQz_MCS-");
@@ -775,15 +774,21 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
     for (; mch_zEz.nmc <= max_monte_carlos; ++mch_zEz, ++mch_zQz) {
         /* truth = N^-1/2 . x, which is what CGD takes in.
         No antithetic pairs: the estimate is even in x, so -x would repeat
-        the same sample. */
-        #pragma omp parallel for schedule(dynamic, 4)
+        the same sample.
+        schedule(static, 8) is required, because R_D files are read in the
+        order they are written. */
+        #pragma omp parallel for schedule(static, 8)
         for (auto &qso : quasars) {
             qso->blockRandom<BDScale::Total>(
                 rngs[myomp::getThreadNum()], p3d_model.get());
 
             if (same_traces)  continue;
-            qso->multInvCovExactMarg<BDScale::Total>(
-                p3d_model.get(), qso->truth, qso->in, marg_order);
+            qso->multInvCov<BDScale::Total>(
+                p3d_model.get(), qso->truth, qso->in);
+            if (CONT_MARG_ENABLED) {
+                qso->multInputWithMarg(qso->in);  // output is in_isig
+                std::copy_n(qso->in_isig, qso->N, qso->in);
+            }
             qso->multIsigInVector();
         }
 
