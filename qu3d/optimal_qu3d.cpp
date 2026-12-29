@@ -70,6 +70,24 @@ namespace {
         }
         LOG::LOGGER.STD("Peak RSS: %.0f MB\n", peakRssMB());
     }
+    void printSpecifics() {
+        LOG::LOGGER.STD(
+            "Mode: %s\n"
+            "Derivative operations of the estimator:\n"
+            "  Deconvolve spectrograph window: %s\n"
+            "  Devolve with redshift: %s\n"
+            "  Use PP derivatives: %s\n"
+            "  Subtract BD derivatives: %s\n"
+            "Cosmological model:\n"
+            "  Redshift evolution (covariance): %s\n",
+            specifics::USE_YAMAMOTO ? "Yamamoto" : "Cartesian",
+            specifics::DECONVOLVE_SPECTROGRAPH_WINDOW ? "ON" : "OFF",
+            specifics::DEVOLVE_WITH_REDSHIFT ? "ON" : "OFF",
+            specifics::USE_PP_DERIVATIVES ? "ON" : "OFF",
+            specifics::SUBTRACT_BD_DERIVATIVES ? "ON" : "OFF",
+            p3d_model->growth_off ? "OFF" : "ON"
+        );
+    }
     double getSpectroWindow2(double k) {
         if (specifics::DECONVOLVE_SPECTROGRAPH_WINDOW)
             return p3d_model->getSpectroWindow2(k);
@@ -82,8 +100,7 @@ namespace {
 namespace bins {
     int NUMBER_OF_MULTIPOLES = 0, NUMBER_OF_P_BANDS = 0, N_KNPELL = 0;
     double DK_BIN = 0;
-    bool BINNING_IS_TOPHAT = true, USE_PP_DERIVATIVES = false,
-         SUBTRACT_BD_DERIVATIVES = false;
+    bool BINNING_IS_TOPHAT = true;
     std::function<void(double, double, double, double*)> pellBinningFunction;
     /* Bins val into a single k spectrum output[ik] (no mu dependence).
        Used by the Yamamoto estimator, which applies the Legendre
@@ -184,7 +201,7 @@ namespace bins {
             kBinningFunction = _triangular_binning_k;
             getBinWeight = _triangular_binweight;
         }
-        if (USE_PP_DERIVATIVES) {
+        if (specifics::USE_PP_DERIVATIVES) {
             /* Short/long split mirrors the covariance: the PP table
                carries W(k) (1 - exp(-k^2 R_L^2)) (compact in r, like xi_S),
                the mesh carries W(k) exp(-k^2 R_L^2). */
@@ -338,9 +355,6 @@ double _setCosmologicalCoordinates(
     sum_chi_weights /= sum_weights;
 
     LOG::LOGGER.STD("Effective radial distance is %.3f Mpc/h.\n", sum_chi_weights);
-    if (p3d_model->growth_off)
-        LOG::LOGGER.STD("Note that redshift evolution is turned OFF.\n");
-
     #pragma omp parallel for num_threads(8)
     for (auto &qso : quasars)
         qso->setComovingDistances(p3d_model.get(), sum_chi_weights);
@@ -896,29 +910,29 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
 
     _readQSOFiles(flist, findir);
 
-    bins::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
-    if (bins::USE_PP_DERIVATIVES && !specifics::DECONVOLVE_SPECTROGRAPH_WINDOW)
+    specifics::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
+    if (specifics::USE_PP_DERIVATIVES && !specifics::DECONVOLVE_SPECTROGRAPH_WINDOW)
         throw std::invalid_argument(
             "UsePpDerivatives requires DeconvolveSpectrographWindow to be OFF.");
     bins::setBinningFunctions(
         config.getInteger("PowerSpectrumBinningMethod"),
         config.getInteger("EstimateKtoNPower"));
 
-    use_yamamoto = config.getInteger("UseYamamotoDerivatives") > 0;
+    specifics::USE_YAMAMOTO = config.getInteger("UseYamamotoDerivatives") > 0;
     #ifndef USE_SPHERICAL_DIST
-    if (use_yamamoto) {
+    if (specifics::USE_YAMAMOTO) {
         LOG::LOGGER.STD("UseYamamotoDerivatives is ignored: the equirectangular "
                         "projection already has the line of sight along z.\n");
-        use_yamamoto = false;
+        specifics::USE_YAMAMOTO = false;
     }
     #endif
-    if (use_yamamoto) {
+    if (specifics::USE_YAMAMOTO) {
         yamamoto = std::make_unique<yama::YamamotoBianchiTerms>(bins::NUMBER_OF_MULTIPOLES);
         LOG::LOGGER.STD("Using Yamamoto derivatives on the mesh. "
                         "Number of FFTs: %d\n", yamamoto->getNumFfts());
     }
     LOG::LOGGER.STD("Calculating cosmology model.\n");
-    p3d_model->construct(use_yamamoto);
+    p3d_model->construct(specifics::USE_YAMAMOTO);
     LOG::LOGGER.STD(
         "Var1dT: %.3e. Var1dS: %.3e. Var1dL: %.3e.\n",
         p3d_model->getVar1dT(), p3d_model->getVar1dS(), p3d_model->getVar1dL());
@@ -934,7 +948,7 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     radius *= rscale_factor;
 
     std::string neighbors_file = config.get("NeighborsCache");
-    if (pp_enabled || bins::USE_PP_DERIVATIVES) {
+    if (pp_enabled || specifics::USE_PP_DERIVATIVES) {
         if (mympi::this_pe == 0) {
             if (neighbors_file.empty())  _findNeighbors();
             else  _readNeighbors(neighbors_file);
@@ -955,16 +969,17 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     /* Within-sightline (BD) table. It is subtracted from the mesh if
        SubtractBDDerivatives is on. Otherwise, PP derivatives need it to add
        the short-range part that the mesh does not carry. */
-    bins::SUBTRACT_BD_DERIVATIVES = config.getInteger("SubtractBDDerivatives") > 0;
-    if (bins::SUBTRACT_BD_DERIVATIVES || bins::USE_PP_DERIVATIVES)
+    specifics::SUBTRACT_BD_DERIVATIVES = config.getInteger("SubtractBDDerivatives") > 0;
+    if (specifics::SUBTRACT_BD_DERIVATIVES || specifics::USE_PP_DERIVATIVES)
         constructDerivTableBD();
 
-    if (use_yamamoto) {
+    if (specifics::USE_YAMAMOTO) {
         /* Keep it here in case neighbor search, or other operations, require excessive memory. */
         LOG::LOGGER.STD("Constructing another mesh for Yamamoto moments.\n");
         mesh_ya.copy(mesh);
         mesh_ya.construct(INPLACE_FFT);
     }
+    printSpecifics();
 }
 
 
@@ -1008,7 +1023,7 @@ void Qu3DEstimator::multiplyCovVector(bool mesh_enabled) {
 
     // Add long wavelength mode to Cy
     if (mesh_enabled) {
-        if (use_yamamoto)  multMeshCompYamamoto();
+        if (specifics::USE_YAMAMOTO)  multMeshCompYamamoto();
         else  multMeshComp();
     }
     else {
@@ -1417,7 +1432,7 @@ void Qu3DEstimator::multDerivMatrixVec(int i) {
 
     mesh.rawFftK2X();
 
-    if (bins::SUBTRACT_BD_DERIVATIVES) {
+    if (specifics::SUBTRACT_BD_DERIVATIVES) {
         // Will need the input +- 1 x growth here which is in residual
         #pragma omp parallel for schedule(dynamic, 4)
         for (auto &qso : quasars)
@@ -1464,7 +1479,7 @@ void Qu3DEstimator::multiplyDerivVectors(
 
     /* Mesh part first: it rescales lout. It includes the within-sightline
        pairs. With PP derivatives, it is the long-range part only. */
-    if (use_yamamoto) {
+    if (specifics::USE_YAMAMOTO) {
         if (other != nullptr)
             throw std::runtime_error(
                 "Yamamoto derivatives are not implemented for bilinear "
@@ -1482,13 +1497,13 @@ void Qu3DEstimator::multiplyDerivVectors(
          Solution).
        - Otherwise, with PP derivatives: add the short-range part, such that
          the mesh + BD is the total. */
-    if (bins::SUBTRACT_BD_DERIVATIVES)
+    if (specifics::SUBTRACT_BD_DERIVATIVES)
         addDerivBD(lout, -1.0);
-    else if (bins::USE_PP_DERIVATIVES)
+    else if (specifics::USE_PP_DERIVATIVES)
         addDerivBD(lout, 1.0);
 
     /* Short-range part between different sightlines. */
-    if (bins::USE_PP_DERIVATIVES) {
+    if (specifics::USE_PP_DERIVATIVES) {
         double dtpp = mytime::timer.getTime();
         const int nmax = bins::NUMBER_OF_P_BANDS;
         #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 1)
