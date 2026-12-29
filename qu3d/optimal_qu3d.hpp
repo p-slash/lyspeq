@@ -83,7 +83,7 @@ const config_map qu3d_default_parameters ({
     {"ReverseInterpolationThreadNum", "3"},
     {"PowerSpectrumBinningMethod", "1"}, {"EstimateKtoNPower", "2"},
     {"UsePpDerivatives", "-1"}, {"UseYamamotoDerivatives", "-1"},
-    {"DeconvolveSpectrographWindow", "-1"}
+    {"DeconvolveSpectrographWindow", "-1"}, {"DevolveWithRedshift", "1"},
 });
 
 

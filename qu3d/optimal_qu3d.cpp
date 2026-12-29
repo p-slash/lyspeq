@@ -17,7 +17,9 @@
 namespace specifics {
     double MIN_RA = 0, MAX_RA = 0, MIN_DEC = 0, MAX_DEC = 0;
     double MIN_KPERP = 0, MIN_KZ = 0;
-    bool DECONVOLVE_SPECTROGRAPH_WINDOW = false;
+    bool DECONVOLVE_SPECTROGRAPH_WINDOW = false,
+         DEVOLVE_WITH_REDSHIFT = false, USE_PP_DERIVATIVES = false,
+         SUBTRACT_BD_DERIVATIVES = false, USE_YAMAMOTO = false;
 }
 
 const double deg2rad = MY_PI / 180.0, rad2deg = 1.0 / deg2rad;
@@ -802,6 +804,8 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     specifics::MIN_KZ = std::max(0.0, config.getDouble("MinimumKlos"));
     specifics::DECONVOLVE_SPECTROGRAPH_WINDOW = 
         config.getInteger("DeconvolveSpectrographWindow") > 0;
+    specifics::DEVOLVE_WITH_REDSHIFT =
+        config.getInteger("DevolveWithRedshift") > 0;
     double minboxlength = config.getDouble("MinBoxLength");
 
     LOG::LOGGER.STD(
@@ -1449,12 +1453,13 @@ void Qu3DEstimator::multiplyDerivVectors(
 
     double dt = mytime::timer.getTime();
 
-    // Evolve with Z
-    #pragma omp parallel for
-    for (auto &qso : quasars) {
-        #pragma omp simd
-        for (int i = 0; i < qso->N; ++i)
-            qso->in[i] *= qso->growth[i];
+    if (specifics::DEVOLVE_WITH_REDSHIFT) {
+        #pragma omp parallel for
+        for (auto &qso : quasars) {
+            #pragma omp simd
+            for (int i = 0; i < qso->N; ++i)
+                qso->in[i] *= qso->growth[i];
+        }
     }
 
     /* Mesh part first: it rescales lout. It includes the within-sightline
