@@ -428,6 +428,8 @@ public:
             for (int i = 0; i < N; ++i)
                 u[i] = isig[i] * fast_pow(log(qFile->wave()[i]) - x0, a);
             mxhelp::normalize_vector(N, u);
+            /* Doing the projection pass twice helps reduce floating-point
+               residuals, improving orthogonality. */
             for (int rep = 0; rep < 2; ++rep) {
                 for (int b = 0; b < a; ++b) {
                     const double *v = U.data() + b * N;
