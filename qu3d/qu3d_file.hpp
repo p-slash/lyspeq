@@ -29,6 +29,15 @@ namespace ioh {
             fits_file.writeImage(ndata, data);
             fits_file.check();
         }
+        void write2D(
+                const double *data, int n1, int n2, const std::string ext
+        ) {
+            if (!fits_file)  return;
+            long naxes[2] = {n1, n2};
+            fits_file.createImage(2, naxes, ext.c_str());
+            fits_file.writeImage(static_cast<long>(n1) * n2, data);
+            fits_file.check();
+        }
 
         void flush() {
             if (!fits_file)  return;

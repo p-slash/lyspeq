@@ -160,14 +160,12 @@ void FlatLCDM::_readFile(const std::string &fname) {
     lnp_colnum = fits_file.getColumnNumber(lnp_colname);
     fits_file.check();
 
-    std::vector<double> lnk, lnP;
-    lnk.resize(N);  lnP.resize(N);
+    std::vector<double> lnk(N), lnP(N);
     fits_file.readColumn(lnk_colnum, N, lnk.data());
     fits_file.readColumn(lnp_colnum, N, lnP.data());
     fits_file.check();
 
     double dlnk = lnk[1] - lnk[0];
-
     for (int i = 1; i < N - 1; ++i)
         if (fabs(lnk[i + 1] - lnk[i] - dlnk) > 1e-8)
             throw std::runtime_error(
@@ -249,7 +247,14 @@ std::vector<double> FlatLCDM::_appendLinearExtrapolation(
 
 
 void FlatLCDM::write(ioh::Qu3dFile *out) {
-    out->write(interp_lnp_linear->get(), interp_lnp_linear->size(), "PLIN_APPD");
+    ioh::FitsFileSlim &fts = out->fits_file;
+    if(!fts)  return;
+    long naxes[1] = {interp_lnp_linear->size()};
+    fts.createImage(1, naxes, "PLIN_APPD");
+    fts.writeKey("LNK1", interp_lnp_linear->getX1());
+    fts.writeKey("DLNK", interp_lnp_linear->getDx());
+    fts.writeImage(interp_lnp_linear->size(), interp_lnp_linear->get());
+    fts.check();
 }
 
 
@@ -812,9 +817,7 @@ void ArinyoP3DModel::write(ioh::Qu3dFile *out) {
         for (int iz = 0; iz < nlnk; ++iz)
             pmarr[iz + l * nlnk] = evalP3dL(karr[iz], l);
 
-    for (int l = 0; l < p3d_ell_T.getNell(); ++ l)
-        out->write(pmarr + l * nlnk, nlnk,
-                   std::string("P3D_L") + std::to_string(2 * l));
+    out->write2D(pmarr, nlnk, p3d_ell_T.getNell(), "P3D_ELL_T");
     out->flush();
 
     constexpr int nr = 512, nr2 = nr * nr;
@@ -844,14 +847,10 @@ void ArinyoP3DModel::write(ioh::Qu3dFile *out) {
     out->write(cfsarr, nr, "CFMODEL_T_1D");
     out->flush();
 
-    for (int i = 0; i < nr; ++i) {
+    for (int i = 0; i < nr; ++i)
         for (int l = 0; l < xi_ell_T.getNell(); ++l)
             cfsarr[i + l * nr] = xi_ell_T.evaluateEll(l, log(rarr[i]));
-    }
-
-    for (int l = 0; l < xi_ell_T.getNell(); ++ l)
-        out->write(cfsarr + l * nr, nr,
-                   std::string("Xiell_L") + std::to_string(2 * l));
+    out->write2D(cfsarr, nr, xi_ell_T.getNell(), "Xiell_T");
     out->flush();
 
     /*
