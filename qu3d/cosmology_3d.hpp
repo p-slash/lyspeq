@@ -79,43 +79,29 @@ namespace fidcosmo {
 
         void write(ioh::Qu3dFile *out);
     };
-    /* ## DESI DR2 combined results
-        b_F -0.1352
-        alpha_F 2.9
-        beta_F 1.445
-        b_HCD -0.0206
-        b_SiIII-1207 -0.0073
-        b_SiII-1190 -0.0037
-        b_SiII-1193 -0.00318
-        b_SiII-1260 -0.00367
-        beta_HCD 0.508
-        beta_metal 0.5
-        sigma_v 5.0
-
-        ## Table 7 (Planck at z=2.4) of Arinyo
-        k_p 19.5
-        q_1 0.851
-        # kvanu = 1.06 
-        a_nu 0.548
-        b_nu 1.61
-        k_nu 1.1121889765315955
-    */
 
     const config_map arinyo_default_parameters ({
+        // DESI DR2 combined results
+        {"b_F", "-0.1352"}, {"beta_F", "1.445"}, {"alpha_F", "2.9"},
+        {"b_HCD", "-0.0206"}, {"beta_HCD", "0.508"}, {"L_HCD", "5.3"},
+        // Table 7 (Planck at z=2.4) of Arinyo
+        {"q_1", "0.851"}, {"a_nu", "0.548"}, {"b_nu", "1.61"},
+        {"k_nu", "1.1122"}, {"k_p", "19.5"}
         /* These defaults are obtained from Chabanier+24 Table A3 for z=2.4.
            All parameters are fitted to all redshift ranges accounting for errors.
            Note all units are in Mpc / h.
+           {"b_F", "0.1195977"}, {"alpha_F", "3.37681"},
+            {"beta_F", "1.6633"}, {"k_p", "0.4"}, // {"k_p", "23"},
+            {"q_1", "0.774"}, {"a_nu", "0.409"}, {"b_nu", "1.65"},
+            {"k_nu", "0.5866"},
+            {"b_HCD", "0.05"}, {"beta_HCD", "0.7"}, {"L_HCD", "10.0"}
         */
-        {"b_F", "0.1195977"}, {"alpha_F", "3.37681"},
-        {"beta_F", "1.6633"}, {"k_p", "0.4"}, // {"k_p", "23"},
-        {"q_1", "0.774"}, {"a_nu", "0.409"}, {"b_nu", "1.65"},
-        {"k_nu", "0.5866"},
-        {"b_HCD", "0.05"}, {"beta_HCD", "0.7"}, {"L_HCD", "10.0"}
     });
 
     const config_map metals_default_parameters ({
-        {"b_SiIII-1207", "9.8e-3"}, {"b_SiII-1190", "4.5e-3"},
-        {"b_SiII-1193", "3.05e-3"}, {"b_SiII-1260", "4.0e-3"},
+        // DESI DR2 combined results
+        {"b_SiIII-1207", "-7.3e-3"}, {"b_SiII-1190", "-3.70e-3"},
+        {"b_SiII-1193", "-3.18e-3"}, {"b_SiII-1260", "-3.67e-3"},
         {"beta_metal", "0.5"}, {"sigma_v", "5.0"}
     });
 
