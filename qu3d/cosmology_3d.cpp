@@ -283,7 +283,7 @@ ArinyoP3DModel::ArinyoP3DModel(ConfigFile &config) {
     L_HCD = config.getDouble("L_HCD");
     beta_metal = config.getDouble("beta_metal");
     sigma_v = config.getDouble("sigma_v");
-    spectro_off = config.getInteger("TurnoffSpectrographResolution") > 0;
+    // spectro_off = config.getInteger("TurnoffSpectrographResolution") > 0;
     growth_off = config.getInteger("TurnoffRedshiftEvolution") > 0;
 
     KMAX_HALO = std::min(1.5, k_p);
@@ -335,9 +335,7 @@ void ArinyoP3DModel::construct(bool use_yamamoto) {
 
 
 double ArinyoP3DModel::getSpectroWindow2(double kz) const {
-    if (spectro_off)
-        return 1.0;
-    
+    // if (spectro_off)  return 1.0;
     if (kz == 0)  return 1;
     double kr = kz * _sigma_mpc, kv = kz * _deltar_mpc / 2.0;
     kr *= kr;
@@ -743,8 +741,7 @@ double ArinyoP3DModel::evalExplicit(double k, double kz) const {
     result *= exp(-kill_cut_ * kill_cut_);
     #endif
 
-    if (spectro_off)
-        return result;
+    // if (spectro_off)  return result;
 
     if ((_sigma_mpc == 0) && (_deltar_mpc == 0))
         return result;

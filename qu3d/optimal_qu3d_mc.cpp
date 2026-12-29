@@ -856,8 +856,7 @@ void Qu3DEstimator::estimateFisherDirect() {
     // This would not work predeconvolve is false
     for (size_t jz = 0; jz < mesh_rnd.ngrid_kz; ++jz)
         mesh_rnd.iasgn_window_z2[jz] *=
-            mesh_rnd.invtotalvol
-            * p3d_model->getSpectroWindow2(jz * mesh.k_fund[2]);
+            mesh_rnd.invtotalvol * getSpectroWindow2(jz * mesh.k_fund[2]);
 
     LOG::LOGGER.STD("  Using preconditioner as solution.\n");
 

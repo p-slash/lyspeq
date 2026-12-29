@@ -170,7 +170,8 @@ namespace {
     double _bd_window_integrand(double x, void *vp) {
         const BdWindowParams *p = static_cast<const BdWindowParams*>(vp);
         const double pl = legendre(p->L, x);
-        return pl * pl * p3d_model->getSpectroWindow2(p->k * x);
+        double s = getSpectroWindow2(p->k * x);
+        return pl * pl * s;
     }
 }
 

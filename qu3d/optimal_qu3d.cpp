@@ -17,6 +17,7 @@
 namespace specifics {
     double MIN_RA = 0, MAX_RA = 0, MIN_DEC = 0, MAX_DEC = 0;
     double MIN_KPERP = 0, MIN_KZ = 0;
+    bool DECONVOLVE_SPECTROGRAPH_WINDOW = false;
 }
 
 const double deg2rad = MY_PI / 180.0, rad2deg = 1.0 / deg2rad;
@@ -27,6 +28,13 @@ int RINTERP_NTHREADS = 3;
 #define KMAX_EDGE bins::KBAND_EDGES[bins::NUMBER_OF_K_BANDS]
 
 namespace {
+    /* Internal variables */
+    const fidcosmo::FlatLCDM *cosmo;
+    std::unique_ptr<fidcosmo::ArinyoP3DModel> p3d_model;
+
+    bool verbose = true, CONT_MARG_ENABLED = false;
+    constexpr bool INPLACE_FFT = true;
+
     std::map<std::string, std::pair<int, double>> timings{
         {"interpReverse", std::make_pair(0, 0.0)},
         {"interpForward", std::make_pair(0, 0.0)},
@@ -60,12 +68,12 @@ namespace {
         }
         LOG::LOGGER.STD("Peak RSS: %.0f MB\n", peakRssMB());
     }
-    /* Internal variables */
-    const fidcosmo::FlatLCDM *cosmo;
-    std::unique_ptr<fidcosmo::ArinyoP3DModel> p3d_model;
-
-    bool verbose = true, CONT_MARG_ENABLED = false;
-    constexpr bool INPLACE_FFT = true;
+    double getSpectroWindow2(double k) {
+        if (specifics::DECONVOLVE_SPECTROGRAPH_WINDOW)
+            return p3d_model->getSpectroWindow2(k);
+        else
+            return 1.0;
+    }
 }
 
 // Binning functions for Pell(k)
@@ -356,8 +364,6 @@ void _setSpectroMeanParams(
         "Mean spectro window params: s=%.2f Mpc/h and Delta r=%.2f Mpc/h.\n",
         mean_sigma, mean_delta_r);
     p3d_model->setSpectroParams(mean_sigma, mean_delta_r);
-    if (p3d_model->spectro_off)
-        LOG::LOGGER.STD("Note that spectrograph correction is turned OFF.\n");
 }
 
 
@@ -794,6 +800,8 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     specifics::MAX_DEC = config.getDouble("MaximumDec") * deg2rad;
     specifics::MIN_KPERP = config.getDouble("MinimumKperp");
     specifics::MIN_KZ = std::max(0.0, config.getDouble("MinimumKlos"));
+    specifics::DECONVOLVE_SPECTROGRAPH_WINDOW = 
+        config.getInteger("DeconvolveSpectrographWindow") > 0;
     double minboxlength = config.getDouble("MinBoxLength");
 
     LOG::LOGGER.STD(
@@ -885,9 +893,9 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     _readQSOFiles(flist, findir);
 
     bins::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
-    if (bins::USE_PP_DERIVATIVES && !p3d_model->spectro_off)
+    if (bins::USE_PP_DERIVATIVES && !specifics::DECONVOLVE_SPECTROGRAPH_WINDOW)
         throw std::invalid_argument(
-            "UsePpDerivatives requires SpectrographCorrection to be OFF.");
+            "UsePpDerivatives requires DeconvolveSpectrographWindow to be OFF.");
     bins::setBinningFunctions(
         config.getInteger("PowerSpectrumBinningMethod"),
         config.getInteger("EstimateKtoNPower"));
@@ -1391,7 +1399,7 @@ void Qu3DEstimator::multDerivMatrixVec(int i) {
                    alpha = bins::getBinWeight(ik, kt) * legendre_w(mu);
             /* These are handled before in estimateFisherDirect
                      * mesh.invtotalvol
-                     * p3d_model->getSpectroWindow2(kz)
+                     * getSpectroWindow2(kz)
                      * mesh.iasgn_window_xy2[jxy]
                      * mesh.iasgn_window_z2[jz]; */
 

@@ -240,9 +240,8 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
 
     static auto _spectroWindow2 = [this]() {
         auto ptr = std::make_unique<double[]>(mesh.ngrid_kz);
-        for (size_t i = 0; i < mesh.ngrid_kz; ++i) {
-            ptr[i] = p3d_model->getSpectroWindow2(i * mesh.k_fund[2]);
-        }
+        for (size_t i = 0; i < mesh.ngrid_kz; ++i)
+            ptr[i] = getSpectroWindow2(i * mesh.k_fund[2]);
         return ptr;
     }();
 
@@ -313,7 +312,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
     static auto _spectroWindow2 = [this]() {
         auto ptr = std::make_unique<double[]>(mesh.ngrid_kz);
         for (size_t i = 0; i < mesh.ngrid_kz; ++i)
-            ptr[i] = p3d_model->getSpectroWindow2(i * mesh.k_fund[2]);
+            ptr[i] = getSpectroWindow2(i * mesh.k_fund[2]);
         return ptr;
     }();
     static auto kz_power = std::make_unique<double[]>(mesh_kz_max);
