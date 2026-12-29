@@ -615,7 +615,7 @@ void ArinyoP3DModel::_getCorrFunc1dL() {
 void ArinyoP3DModel::_calcMultipoles() {
     constexpr int N = 100;
     constexpr double dlnk = 0.02;
-    const int nlnk = ceil((LNKMAX - LNKMIN) / dlnk);
+    const int nlnk = ceil((LNKMAX - LNKMIN) / dlnk) + 1;
 
     double xi[N], wi[N], pell[N];
     double p3d_l[nlnk];
