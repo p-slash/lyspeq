@@ -752,7 +752,8 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
        (preconditionerSolution), because it removes the noise due to U from b2.
        Note R . M^-1 . R does not satisfy this condition.
 
-       Without CG, C^-1 = W. Then b1 = b2, and one solution is enough.
+       Without CG, C^-1 = W. Then b1 = b2, and one solution is enough, but
+       only if the estimator also uses the full derivative matrix in Qk.
 
        For correct Response matrix b2 should be computed using the full
        derivative matrix in Qk'.
@@ -764,8 +765,12 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
     mc1 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     mc2 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
 
-    // W = C^-1 without CG, with or without marginalization. Then, b1 = b2.
-    const bool same_traces = max_conj_grad_steps <= 0;
+    /* W = C^-1 without CG, with or without marginalization. Then, b1 = b2 if
+       Qk is also the full derivative. b2 always uses the full derivative, but
+       b1 must use the derivative of the estimator. */
+    const bool same_traces = max_conj_grad_steps <= 0
+        && !specifics::USE_PP_DERIVATIVES
+        && !specifics::SUBTRACT_BD_DERIVATIVES;
 
     LOG::LOGGER.STD("Estimating x^T.C^-1.Qk.C^-1.x and x^T.W^T.Qk'.W.x "
                     "with block-diagonal randoms.\n");
@@ -785,7 +790,8 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
         /* b2: calculate W . x into *in. This must come before CGD, because CGD
         modifies truth with marginalization. */
         preconditionerSolution();
-        multiplyDerivVectors(mc1.get(), mc2.get(), mch_zQz.getLocalMcs());
+        multiplyDerivVectors(mc1.get(), mc2.get(), mch_zQz.getLocalMcs(),
+                             /*other=*/nullptr, /*full_deriv=*/true);
 
         if (same_traces) {
             std::copy_n(mch_zQz.getLocalMcs(), bins::NUMBER_OF_P_BANDS,

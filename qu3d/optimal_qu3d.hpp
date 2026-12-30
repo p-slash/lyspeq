@@ -234,7 +234,8 @@ public:
     );
     void multiplyDerivVectors(
         double *o1, double *o2,
-        double *lout=nullptr, const RealField3D *other=nullptr
+        double *lout=nullptr, const RealField3D *other=nullptr,
+        bool full_deriv=false
     );
     /* Same as multiplyDerivVectorsMesh with the Legendre weight evaluated
        with each pixel's own line of sight: P_2ell(k^ . x^). */

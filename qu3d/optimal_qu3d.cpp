@@ -1459,7 +1459,8 @@ void Qu3DEstimator::multDerivMatrixVec(int i) {
 
 
 void Qu3DEstimator::multiplyDerivVectors(
-        double *o1, double *o2, double *lout, const RealField3D *other
+        double *o1, double *o2, double *lout, const RealField3D *other,
+        bool full_deriv
 ) {
     /* Adds current results into o1 (+=). If o2 is nullptr, the operations is
        directly performed on o1. Otherwise, current results first saved into
@@ -1485,7 +1486,7 @@ void Qu3DEstimator::multiplyDerivVectors(
         }
     }
 
-    if (specifics::USE_PP_DERIVATIVES) {
+    if (specifics::USE_PP_DERIVATIVES && !full_deriv) {
         /* PP only: pairs between different sightlines within rmax.
            No mesh and no within-sightline (BD) pairs. */
         if (other != nullptr)
@@ -1516,7 +1517,7 @@ void Qu3DEstimator::multiplyDerivVectors(
 
         /* Remove the BD pairs. Cross-forest estimator if MaxConjGradSteps
            is 0 (BlockDiagonal Solution). */
-        if (specifics::SUBTRACT_BD_DERIVATIVES)
+        if (specifics::SUBTRACT_BD_DERIVATIVES && !full_deriv)
             subtractDerivBD(lout);
     }
 
