@@ -873,9 +873,9 @@ void Qu3DEstimator::estimateFisherDirect() {
         for (auto &qso : quasars)
             rngs[myomp::getThreadNum()].fillVectorOnes(qso->in, qso->N);
 
-        /* (Right hand side) Save this on mesh_rnd */
-        _reverseInterpolate(
-            mesh_rnd, quasars,
+        /* (Right hand side) Save this on mesh_rnd. mesh is free to use here. */
+        _reverseInterpolateFft(
+            mesh_rnd, mesh, quasars,
             [](const CosmicQuasar *qso) {
                 double *vec = CosmicQuasar::getCovInOmp();
                 for (int i = 0; i < qso->N; ++i)
@@ -883,7 +883,6 @@ void Qu3DEstimator::estimateFisherDirect() {
                 return vec;
             }
         );
-        mesh_rnd.rawFftX2K();
         // Handle forward and reverse interpolation windows here
         // Note mesh_rnd.iasgn_window_z2 is update in the beginning of this
         // function with correct normalization.

@@ -220,6 +220,11 @@ public:
             field_k[i] += other.field_k[i];
     }
 
+    /* Interlacing: averages field_k with the same field deposited at
+       r + dx / 2 (shifted), after undoing the shift in k-space. This cancels
+       the aliased images with odd nx + ny + nz. */
+    void averageInterlaced(const RealField3D &shifted);
+
     template<class T1, class T2>
     void convolveSqrtPk(
             const DiscreteLogInterpolation2D<T1, T2> &Pk,

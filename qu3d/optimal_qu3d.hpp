@@ -71,6 +71,9 @@
         Cartesian moments (Bianchi et al. 2015). Spherical coordinates only.
  *   DeconvolveSpectrographWindow: If >0, deconvolve spectrograph window.
  *   DevolveWithRedshift: If >0, devolve with redshift
+ *   InterlaceDerivatives: If >0, interlace the mesh in derivatives to reduce
+ *      aliasing at high k. Costs one more deposit and FFT per derivative
+ *      product, and memory for one more mesh without UseYamamotoDerivatives.
  */
 const config_map qu3d_default_parameters ({
     {"NGRID_X", "1024"}, {"NGRID_Y", "256"}, {"NGRID_Z", "64"},
@@ -96,6 +99,7 @@ const config_map qu3d_default_parameters ({
     {"PowerSpectrumBinningMethod", "1"}, {"EstimateKtoNPower", "2"},
     {"UsePpDerivatives", "-1"}, {"UseYamamotoDerivatives", "-1"},
     {"DeconvolveSpectrographWindow", "-1"}, {"DevolveWithRedshift", "1"},
+    {"InterlaceDerivatives", "1"},
 });
 
 
@@ -117,6 +121,7 @@ class Qu3DEstimator
     std::unique_ptr<ioh::Qu3dFile> result_file;
 
     std::vector<MyRNG> rngs;
+    /* mesh_ya: Yamamoto moments, and scratch space for interlacing. */
     RealField3D mesh, mesh_rnd, mesh_fh, mesh_ya;
     std::unique_ptr<yama::YamamotoBianchiTerms> yamamoto;
     /* Within-sightline (BD) derivative table; empty when not used. */

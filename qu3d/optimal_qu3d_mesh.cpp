@@ -103,21 +103,45 @@ void Qu3DEstimator::_setupMesh(double radius, double minboxlength) {
 
 void _reverseInterpolate(
         RealField3D &m, const std::vector<std::unique_ptr<CosmicQuasar>> &quasars,
-        std::function<const double*(const CosmicQuasar*)> func
+        std::function<const double*(const CosmicQuasar*)> func,
+        float shift=0
 ) {
+    /* shift: offset added to the coordinates on every axis in units of cells */
     double dt = mytime::timer.getTime();
+    const float dr[3] = {shift * m.dx[0], shift * m.dx[1], shift * m.dx[2]};
     m.zero_field_x();
 
     #pragma omp parallel for num_threads(RINTERP_NTHREADS)
     for (const auto &qso : quasars) {
         const double *vec = func(qso.get());
-        for (int i = 0; i < qso->N; ++i)
-            m.reverseInterpolate(qso->r.get() + 3 * i, vec[i]);
+        for (int i = 0; i < qso->N; ++i) {
+            const float *r = qso->r.get() + 3 * i;
+            float coord[3] = {r[0] + dr[0], r[1] + dr[1], r[2] + dr[2]};
+            m.reverseInterpolate(coord, vec[i]);
+        }
     }
 
     dt = mytime::timer.getTime() - dt;
     ++timings["interpReverse"].first;
     timings["interpReverse"].second += dt;
+}
+
+
+void _reverseInterpolateFft(
+        RealField3D &m, RealField3D &scratch,
+        const std::vector<std::unique_ptr<CosmicQuasar>> &quasars,
+        std::function<const double*(const CosmicQuasar*)> func
+) {
+    /* Deposits func into m & FFT. Interlaced if InterlaceDerivatives is on,
+       which overwrites scratch. Otherwise, scratch is not used. */
+    _reverseInterpolate(m, quasars, func);
+    m.rawFftX2K();
+
+    if (specifics::INTERLACE_DERIVATIVES) {
+        _reverseInterpolate(scratch, quasars, func, 0.5f);
+        scratch.rawFftX2K();
+        m.averageInterlaced(scratch);
+    }
 }
 
 
@@ -245,9 +269,10 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
         return ptr;
     }();
 
-    /* save C^-1 . v (in) into mesh  & FFT */
-    _reverseInterpolate(mesh, quasars, [](const CosmicQuasar *q) {return q->in;});
-    mesh.rawFftX2K();
+    /* save C^-1 . v (in) into mesh  & FFT. If other is given, it is enough to
+       interlace mesh only (see multiplyDerivVectorsMeshYamamoto). */
+    _reverseInterpolateFft(
+        mesh, mesh_ya, quasars, [](const CosmicQuasar *q) {return q->in;});
 
     std::function<double(size_t, size_t)> my_norm = RealField3D::getNormFunc(
         &mesh, other, predeconvolve_cic_window);
@@ -311,9 +336,11 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
     }();
     static auto kz_power = std::make_unique<double[]>(mesh_kz_max);
 
-    /* A_0(k) */
-    _reverseInterpolate(mesh, quasars, [](const CosmicQuasar *q) {return q->in;});
-    mesh.rawFftX2K();
+    /* A_0(k). Only A_0 is interlaced, not the other moments. The self-pair
+       power of a product is sum_n W_A(k + n k_s) W_B(k + n k_s) on average, so
+       removing the odd images from A_0 removes them from every A_0 A_2n*. */
+    _reverseInterpolateFft(
+        mesh, mesh_ya, quasars, [](const CosmicQuasar *q) {return q->in;});
 
     /* Copy the unweighted A_0 into mesh_ya: it is the n = 0 moment.
        Then fold the term-independent factors into A_0 in place (Hermitian
