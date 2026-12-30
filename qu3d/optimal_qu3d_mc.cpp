@@ -752,7 +752,8 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
        (preconditionerSolution), because it removes the noise due to U from b2.
        Note R . M^-1 . R does not satisfy this condition.
 
-       Without CG, C^-1 = W. Then b1 = b2, and one solution is enough.
+       Without CG, C^-1 = W. Then b1 = b2, and one solution is enough, but
+       only if the estimator also uses the full derivative matrix in Qk.
 
        For correct Response matrix b2 should be computed using the full
        derivative matrix in Qk'.
@@ -764,8 +765,12 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
     mc1 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     mc2 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
 
-    // W = C^-1 without CG, with or without marginalization. Then, b1 = b2.
-    const bool same_traces = max_conj_grad_steps <= 0;
+    /* W = C^-1 without CG, with or without marginalization. Then, b1 = b2 if
+       Qk is also the full derivative. b2 always uses the full derivative, but
+       b1 must use the derivative of the estimator. */
+    const bool same_traces = max_conj_grad_steps <= 0
+        && !specifics::USE_PP_DERIVATIVES
+        && !specifics::SUBTRACT_BD_DERIVATIVES;
 
     LOG::LOGGER.STD("Estimating x^T.C^-1.Qk.C^-1.x and x^T.W^T.Qk'.W.x "
                     "with block-diagonal randoms.\n");
@@ -785,7 +790,8 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
         /* b2: calculate W . x into *in. This must come before CGD, because CGD
         modifies truth with marginalization. */
         preconditionerSolution();
-        multiplyDerivVectors(mc1.get(), mc2.get(), mch_zQz.getLocalMcs());
+        multiplyDerivVectors(mc1.get(), mc2.get(), mch_zQz.getLocalMcs(),
+                             /*other=*/nullptr, /*full_deriv=*/true);
 
         if (same_traces) {
             std::copy_n(mch_zQz.getLocalMcs(), bins::NUMBER_OF_P_BANDS,
@@ -814,17 +820,14 @@ void Qu3DEstimator::estimateFisherDirect() {
     5. Solve C^-1 . Qk' . z.
     6. Multiply mesh_fh and mesh.
 
-    KNOWN ISSUE (UsePairPairDerivatives > 0 or UseYamamotoDerivatives > 0):
+    KNOWN ISSUE (UsePpDerivatives > 0 or UseYamamotoDerivatives > 0):
     Step 6 must be the bilinear form (C^-1 Qk' z)^T Qk (C^-1 z). The mesh
-    path does this through `other` (mesh_fh holds FFT[C^-1 z]). The
-    PP part (CosmicQuasar::multPpDerivative) ignores `other` and
-    uses qso->in on both sides, i.e. (C^-1 Qk' z)^T Qk (C^-1 Qk' z), whose
-    expectation is Tr[Qk'^T C^-1 Qk C^-1 Qk'], not Tr[C^-1 Qk C^-1 Qk'].
-    The Yamamoto mesh path throws for other != nullptr.
-    With the short/long split, the right slot (multDerivMatrixVec) also
-    still applies the full band kernel on the mesh; that is fine as the
-    "true" derivative up to mesh resolution, but differs from the
-    estimator's short + long kernel at high k.
+    path does this through `other` (mesh_fh holds FFT[C^-1 z]).
+    PP derivatives (CosmicQuasar::multPpDerivative) use qso->in on both
+    sides, so the constructor rejects this combination. The Yamamoto mesh
+    path throws for other != nullptr.
+    The right slot (multDerivMatrixVec) applies the full derivative on the
+    mesh, which differs from the PP-only derivative (pairs within rmax).
 
     Plan:
     1. Before the loop over k, save C^-1 z per quasar into a spare buffer
