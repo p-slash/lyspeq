@@ -22,10 +22,11 @@
  *   DeconvolveCICWindow: If >0, deconvolve CIC or TSC kernels.
  *   TurnOnPpCovariance: Enable particle-particle covariance if >0.
  *   NumberOfMultipoles: Number of multipole moments to estimate.
- *   SubtractBDDerivatives: If >0, subtract block-diagonal derivatives,
- *      with or without UsePpDerivatives. If <=0, they are always included.
+ *   SubtractBDDerivatives: If >0, subtract block-diagonal derivatives from
+ *      the mesh. If <=0, they are included.
  *      This is the cross-forest estimator when used with block-diagonal
  *      estimator (preconditioner only, no CG iterations). See MaxConjGradSteps.
+ *      Ignored with UsePpDerivatives.
  *   MaxConjGradSteps: Maximum conjugate gradient steps.
  *      <= 0 uses the preconditioner only, without CG iterations, i.e.,
  *      Block-Diagonal estimator.
@@ -59,6 +60,12 @@
  *   NeighborsCache: Path to neighbors cache file.
  *   ReverseInterpolationThreadNum: Number of threads for reverse interpolation.
  *   PowerSpectrumBinningMethod: (int) 0: Tophat, 1: Triangular
+ *   UsePpDerivatives: If >0, use particle-particle (PP) derivatives only: no
+ *      mesh and no block-diagonal (within-sightline) terms. Sums pixel pairs
+ *      between different sightlines closer than LongScale * ScaleFactor.
+ *      MinimumKperp and MinimumKlos do not apply to these derivatives.
+ *      Requires spherical distances and DeconvolveSpectrographWindow <= 0.
+ *      Cannot be used with EstimateTotalBiasDirectly or EstimateFisherDirectly.
  *   UseYamamotoDerivatives: If >0, use Yamamoto derivatives on the mesh.
  *      Local line-of-sight (Yamamoto) multipoles on the mesh, computed with
         Cartesian moments (Bianchi et al. 2015). Spherical coordinates only.
@@ -232,8 +239,8 @@ public:
     /* Same as multiplyDerivVectorsMesh with the Legendre weight evaluated
        with each pixel's own line of sight: P_2ell(k^ . x^). */
     void multiplyDerivVectorsMeshYamamoto(double *lout);
-    /* Adds sign x within-sightline (BD) derivatives using deriv_bd_table. */
-    void addDerivBD(double *mesh_estimate, double sign);
+    /* Subtracts within-sightline (BD) derivatives using deriv_bd_table. */
+    void subtractDerivBD(double *mesh_estimate);
 
     /* Returns -1 for zero-curvature check */
     double updateY(double residual_norm2, bool check_curvature=false);

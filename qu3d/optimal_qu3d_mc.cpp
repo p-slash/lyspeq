@@ -814,17 +814,14 @@ void Qu3DEstimator::estimateFisherDirect() {
     5. Solve C^-1 . Qk' . z.
     6. Multiply mesh_fh and mesh.
 
-    KNOWN ISSUE (UsePairPairDerivatives > 0 or UseYamamotoDerivatives > 0):
+    KNOWN ISSUE (UsePpDerivatives > 0 or UseYamamotoDerivatives > 0):
     Step 6 must be the bilinear form (C^-1 Qk' z)^T Qk (C^-1 z). The mesh
-    path does this through `other` (mesh_fh holds FFT[C^-1 z]). The
-    PP part (CosmicQuasar::multPpDerivative) ignores `other` and
-    uses qso->in on both sides, i.e. (C^-1 Qk' z)^T Qk (C^-1 Qk' z), whose
-    expectation is Tr[Qk'^T C^-1 Qk C^-1 Qk'], not Tr[C^-1 Qk C^-1 Qk'].
-    The Yamamoto mesh path throws for other != nullptr.
-    With the short/long split, the right slot (multDerivMatrixVec) also
-    still applies the full band kernel on the mesh; that is fine as the
-    "true" derivative up to mesh resolution, but differs from the
-    estimator's short + long kernel at high k.
+    path does this through `other` (mesh_fh holds FFT[C^-1 z]).
+    PP derivatives (CosmicQuasar::multPpDerivative) use qso->in on both
+    sides, so the constructor rejects this combination. The Yamamoto mesh
+    path throws for other != nullptr.
+    The right slot (multDerivMatrixVec) applies the full derivative on the
+    mesh, which differs from the PP-only derivative (pairs within rmax).
 
     Plan:
     1. Before the loop over k, save C^-1 z per quasar into a spare buffer

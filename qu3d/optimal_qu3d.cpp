@@ -76,7 +76,7 @@ namespace {
             "Derivative operations of the estimator:\n"
             "  Deconvolve spectrograph window: %s\n"
             "  Devolve with redshift: %s\n"
-            "  Use PP derivatives: %s\n"
+            "  Use PP derivatives only (no mesh, no BD): %s\n"
             "  Subtract BD derivatives: %s\n"
             "Cosmological model:\n"
             "  Redshift evolution (covariance): %s\n",
@@ -202,19 +202,15 @@ namespace bins {
             getBinWeight = _triangular_binweight;
         }
         if (specifics::USE_PP_DERIVATIVES) {
-            /* Short/long split mirrors the covariance: the PP table
-               carries W(k) (1 - exp(-k^2 R_L^2)) (compact in r, like xi_S),
-               the mesh carries W(k) exp(-k^2 R_L^2). */
-            const double rl = p3d_model->getLongScale();
-            LOG::LOGGER.STD("Caching short-range PP derivatives for %d "
-                            "multipoles and %d k-bands (R_L = %.2f).\n",
-                            NUMBER_OF_MULTIPOLES, NUMBER_OF_K_BANDS, rl);
-            auto shortKernel = [rl](int ik, double k) {
-                double x = k * rl;
-                return getBinWeight(ik, k) * (-std::expm1(-x * x));
-            };
+            /* PP derivatives replace the mesh, so the table carries the full
+               band kernel W(k). It is not compact in r: pairs are cut and
+               apodized at rmax. */
+            LOG::LOGGER.STD("Caching PP derivatives for %d multipoles and %d "
+                            "k-bands (rmax = %.2f).\n",
+                            NUMBER_OF_MULTIPOLES, NUMBER_OF_K_BANDS,
+                            p3d_model->getRmax());
             p3d_model->setupDerivTable(
-                NUMBER_OF_MULTIPOLES, shortKernel, getBinKnots());
+                NUMBER_OF_MULTIPOLES, getBinWeight, getBinKnots());
             size_t ntable = p3d_model->getDerivTable().ntotal();
             CosmicQuasar::allocCcov(ntable);
         }
@@ -820,6 +816,25 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
         config.getInteger("DeconvolveSpectrographWindow") > 0;
     specifics::DEVOLVE_WITH_REDSHIFT =
         config.getInteger("DevolveWithRedshift") > 0;
+    specifics::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
+    specifics::SUBTRACT_BD_DERIVATIVES =
+        config.getInteger("SubtractBDDerivatives") > 0;
+    if (specifics::USE_PP_DERIVATIVES) {
+        if (specifics::DECONVOLVE_SPECTROGRAPH_WINDOW)
+            throw std::invalid_argument(
+                "UsePpDerivatives requires DeconvolveSpectrographWindow to be OFF.");
+        // These need bilinear products, which PP derivatives do not support.
+        if (config.getInteger("EstimateTotalBiasDirectly") > 0
+            || config.getInteger("EstimateFisherDirectly") > 0)
+            throw std::invalid_argument(
+                "UsePpDerivatives cannot be used with EstimateTotalBiasDirectly "
+                "or EstimateFisherDirectly.");
+        if (specifics::SUBTRACT_BD_DERIVATIVES) {
+            LOG::LOGGER.STD("SubtractBDDerivatives is ignored: PP derivatives "
+                            "do not include within-sightline pairs.\n");
+            specifics::SUBTRACT_BD_DERIVATIVES = false;
+        }
+    }
     double minboxlength = config.getDouble("MinBoxLength");
 
     LOG::LOGGER.STD(
@@ -910,10 +925,6 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
 
     _readQSOFiles(flist, findir);
 
-    specifics::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
-    if (specifics::USE_PP_DERIVATIVES && !specifics::DECONVOLVE_SPECTROGRAPH_WINDOW)
-        throw std::invalid_argument(
-            "UsePpDerivatives requires DeconvolveSpectrographWindow to be OFF.");
     bins::setBinningFunctions(
         config.getInteger("PowerSpectrumBinningMethod"),
         config.getInteger("EstimateKtoNPower"));
@@ -966,11 +977,8 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     if (CONT_MARG_ENABLED && !end_imm)
         _createRmatFiles(unique_prefix);
     
-    /* Within-sightline (BD) table. It is subtracted from the mesh if
-       SubtractBDDerivatives is on. Otherwise, PP derivatives need it to add
-       the short-range part that the mesh does not carry. */
-    specifics::SUBTRACT_BD_DERIVATIVES = config.getInteger("SubtractBDDerivatives") > 0;
-    if (specifics::SUBTRACT_BD_DERIVATIVES || specifics::USE_PP_DERIVATIVES)
+    // Within-sightline (BD) table to subtract from the mesh.
+    if (specifics::SUBTRACT_BD_DERIVATIVES)
         constructDerivTableBD();
 
     if (specifics::USE_YAMAMOTO) {
@@ -1477,33 +1485,13 @@ void Qu3DEstimator::multiplyDerivVectors(
         }
     }
 
-    /* Mesh part first: it rescales lout. It includes the within-sightline
-       pairs. With PP derivatives, it is the long-range part only. */
-    if (specifics::USE_YAMAMOTO) {
+    if (specifics::USE_PP_DERIVATIVES) {
+        /* PP only: pairs between different sightlines within rmax.
+           No mesh and no within-sightline (BD) pairs. */
         if (other != nullptr)
             throw std::runtime_error(
-                "Yamamoto derivatives are not implemented for bilinear "
+                "PP derivatives are not implemented for bilinear "
                 "(other != nullptr) products.");
-        multiplyDerivVectorsMeshYamamoto(lout);
-    }
-    else {
-        multiplyDerivVectorsMesh(lout, other);
-    }
-
-    /* Within-sightline (BD) pairs:
-       - SubtractBDDerivatives: remove what the mesh carries (long-range part
-         with PP derivatives, total otherwise). No BD term remains.
-         Cross-forest estimator if MaxConjGradSteps is 0 (BlockDiagonal
-         Solution).
-       - Otherwise, with PP derivatives: add the short-range part, such that
-         the mesh + BD is the total. */
-    if (specifics::SUBTRACT_BD_DERIVATIVES)
-        addDerivBD(lout, -1.0);
-    else if (specifics::USE_PP_DERIVATIVES)
-        addDerivBD(lout, 1.0);
-
-    /* Short-range part between different sightlines. */
-    if (specifics::USE_PP_DERIVATIVES) {
         double dtpp = mytime::timer.getTime();
         const int nmax = bins::NUMBER_OF_P_BANDS;
         #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 1)
@@ -1512,6 +1500,24 @@ void Qu3DEstimator::multiplyDerivVectors(
         dtpp = mytime::timer.getTime() - dtpp;
         ++timings["mDerivPP"].first;
         timings["mDerivPP"].second += dtpp;
+    }
+    else {
+        // Mesh includes the within-sightline (BD) pairs. It rescales lout.
+        if (specifics::USE_YAMAMOTO) {
+            if (other != nullptr)
+                throw std::runtime_error(
+                    "Yamamoto derivatives are not implemented for bilinear "
+                    "(other != nullptr) products.");
+            multiplyDerivVectorsMeshYamamoto(lout);
+        }
+        else {
+            multiplyDerivVectorsMesh(lout, other);
+        }
+
+        /* Remove the BD pairs. Cross-forest estimator if MaxConjGradSteps
+           is 0 (BlockDiagonal Solution). */
+        if (specifics::SUBTRACT_BD_DERIVATIVES)
+            subtractDerivBD(lout);
     }
 
     if (o2 != nullptr) {
@@ -1527,8 +1533,8 @@ void Qu3DEstimator::multiplyDerivVectors(
 }
 
 
-void Qu3DEstimator::addDerivBD(double *mesh_estimate, double sign) {
-    /* mesh_estimate += sign * (within-sightline term from deriv_bd_table) */
+void Qu3DEstimator::subtractDerivBD(double *mesh_estimate) {
+    /* mesh_estimate -= within-sightline term from deriv_bd_table */
     static auto _lout = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     double dt = mytime::timer.getTime();
     double *lout = _lout.get();
@@ -1551,7 +1557,7 @@ void Qu3DEstimator::addDerivBD(double *mesh_estimate, double sign) {
     cblas_dscal(bins::NUMBER_OF_P_BANDS, 1.0 / (2.0 * MY_PI * MY_PI), lout, 1);
 
     for (int i = 0; i < bins::NUMBER_OF_P_BANDS; ++i)
-        mesh_estimate[i] += sign * lout[i];
+        mesh_estimate[i] -= lout[i];
 
     dt = mytime::timer.getTime() - dt;
     ++timings["mDerivBD"].first;

@@ -252,10 +252,6 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
     std::function<double(size_t, size_t)> my_norm = RealField3D::getNormFunc(
         &mesh, other, predeconvolve_cic_window);
 
-    // With PP derivatives, the mesh carries only the long-range part.
-    const double rl2 = specifics::USE_PP_DERIVATIVES
-        ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
-
     const int nmax = bins::NUMBER_OF_P_BANDS;
     #pragma omp parallel for reduction(+:lout[:nmax]) schedule(dynamic, 4)
     for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
@@ -272,14 +268,12 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
             if ((jz == 0) && (jxy == 0))
                 continue;
 
-            double kz = jz * mesh.k_fund[2], kt2 = kz * kz + kperp,
-                   kt = sqrt(kt2), mu;
+            double kz = jz * mesh.k_fund[2], kt = sqrt(kz * kz + kperp), mu;
             if (kt < bins::KBAND_EDGES[0])  continue;
             if (kt >= KMAX_EDGE)  break;
 
             mu = kz / kt;
-            double val = (1.0 + (jz != 0)) * my_norm(jxy, jz) * _spectroWindow2[jz]
-                         * exp(-kt2 * rl2);
+            double val = (1.0 + (jz != 0)) * my_norm(jxy, jz) * _spectroWindow2[jz];
             bins::pellBinningFunction(val, kt, mu, lout);
         }
     }
@@ -321,18 +315,14 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
     _reverseInterpolate(mesh, quasars, [](const CosmicQuasar *q) {return q->in;});
     mesh.rawFftX2K();
 
-    const double rl2 = specifics::USE_PP_DERIVATIVES
-        ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
-
     /* Copy the unweighted A_0 into mesh_ya: it is the n = 0 moment.
        Then fold the term-independent factors into A_0 in place (Hermitian
-       double count, spectrograph window, long-range split, assignment
-       window). mesh.field_k holds w A_0 after this, not A_0. */
+       double count, spectrograph window, assignment window).
+       mesh.field_k holds w A_0 after this, not A_0. */
     #pragma omp parallel for schedule(dynamic, 4)
     for (size_t jxy = 0; jxy < mesh.ngrid_xy; ++jxy) {
         // Must cover the same ranges as kbin loop reads below.
-        const double kperp = mesh.getKperpFromIperp(jxy),
-                     kperp2 = kperp * kperp;
+        const double kperp = mesh.getKperpFromIperp(jxy);
         if (kperp >= KMAX_EDGE)
             continue;
         const size_t jj = mesh.ngrid_kz * jxy;
@@ -340,10 +330,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
                     mesh_ya.field_k.get() + jj);
 
         for (size_t jz = 0; jz < mesh_kz_max; ++jz) {
-            const double kz = jz * mesh.k_fund[2];
             double w = (1.0 + (jz != 0)) * _spectroWindow2[jz];
-            if (rl2 != 0)
-                w *= exp(-(kz * kz + kperp2) * rl2);
             if (predeconvolve_cic_window)
                 w *= mesh.iasgn_window_xy2[jxy] * mesh.iasgn_window_z2[jz];
             mesh.field_k[jj + jz] *= w;
