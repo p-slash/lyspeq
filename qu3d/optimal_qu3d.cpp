@@ -19,7 +19,8 @@ namespace specifics {
     double MIN_KPERP = 0, MIN_KZ = 0;
     bool DECONVOLVE_SPECTROGRAPH_WINDOW = false,
          DEVOLVE_WITH_REDSHIFT = false, USE_PP_DERIVATIVES = false,
-         SUBTRACT_BD_DERIVATIVES = false, USE_YAMAMOTO = false;
+         SUBTRACT_BD_DERIVATIVES = false, USE_YAMAMOTO = false,
+         INTERLACE_DERIVATIVES = false;
 }
 
 const double deg2rad = MY_PI / 180.0, rad2deg = 1.0 / deg2rad;
@@ -78,6 +79,7 @@ namespace {
             "  Devolve with redshift: %s\n"
             "  Use PP derivatives only (no mesh, no BD): %s\n"
             "  Subtract BD derivatives: %s\n"
+            "  Interlace mesh derivatives: %s\n"
             "Cosmological model:\n"
             "  Redshift evolution (covariance): %s\n",
             specifics::USE_YAMAMOTO ? "Yamamoto" : "Cartesian",
@@ -85,6 +87,7 @@ namespace {
             specifics::DEVOLVE_WITH_REDSHIFT ? "ON" : "OFF",
             specifics::USE_PP_DERIVATIVES ? "ON" : "OFF",
             specifics::SUBTRACT_BD_DERIVATIVES ? "ON" : "OFF",
+            specifics::INTERLACE_DERIVATIVES ? "ON" : "OFF",
             p3d_model->growth_off ? "OFF" : "ON"
         );
     }
@@ -816,6 +819,8 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
         config.getInteger("DeconvolveSpectrographWindow") > 0;
     specifics::DEVOLVE_WITH_REDSHIFT =
         config.getInteger("DevolveWithRedshift") > 0;
+    specifics::INTERLACE_DERIVATIVES =
+        config.getInteger("InterlaceDerivatives") > 0;
     specifics::USE_PP_DERIVATIVES = config.getInteger("UsePpDerivatives") > 0;
     specifics::SUBTRACT_BD_DERIVATIVES =
         config.getInteger("SubtractBDDerivatives") > 0;
@@ -981,9 +986,10 @@ Qu3DEstimator::Qu3DEstimator(ConfigFile &configg) : config(configg) {
     if (specifics::SUBTRACT_BD_DERIVATIVES)
         constructDerivTableBD();
 
-    if (specifics::USE_YAMAMOTO) {
+    if (specifics::USE_YAMAMOTO || specifics::INTERLACE_DERIVATIVES) {
         /* Keep it here in case neighbor search, or other operations, require excessive memory. */
-        LOG::LOGGER.STD("Constructing another mesh for Yamamoto moments.\n");
+        LOG::LOGGER.STD("Constructing another mesh for Yamamoto moments "
+                        "and interlacing.\n");
         mesh_ya.copy(mesh);
         mesh_ya.construct(INPLACE_FFT);
     }

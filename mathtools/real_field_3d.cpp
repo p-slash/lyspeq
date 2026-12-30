@@ -231,6 +231,26 @@ void RealField3D::fftK2X() {
 }
 
 
+void RealField3D::averageInterlaced(const RealField3D &shifted) {
+    std::vector<std::complex<double>> phase_z(ngrid_kz);
+    for (size_t k = 0; k < ngrid_kz; ++k)
+        phase_z[k] = std::polar(0.5, 0.5 * k * k_fund[2] * dx[2]);
+
+    #pragma omp parallel for
+    for (size_t ij = 0; ij < ngrid_xy; ++ij) {
+        double kx, ky;
+        getKperpFromIperp(ij, kx, ky);
+        const std::complex<double>
+            phase_xy = std::polar(1.0, 0.5 * (kx * dx[0] + ky * dx[1])),
+            *s = shifted.field_k.get() + ngrid_kz * ij;
+        std::complex<double> *f = field_k.get() + ngrid_kz * ij;
+
+        for (size_t k = 0; k < ngrid_kz; ++k)
+            f[k] = 0.5 * f[k] + phase_xy * phase_z[k] * s[k];
+    }
+}
+
+
 double RealField3D::dot(const RealField3D &other) {
     double result = 0;
 

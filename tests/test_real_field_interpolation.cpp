@@ -1,3 +1,5 @@
+#include <cmath>
+#include <complex>
 #include <cstdio>
 
 #include "mathtools/real_field_3d.hpp"
@@ -183,6 +185,133 @@ int test_tsc_adjoint() { return test_adjoint(false, "test_tsc_adjoint"); }
 int test_cic_adjoint() { return test_adjoint(true,  "test_cic_adjoint"); }
 
 // ---------------------------------------------------------------------------
+// Tests 7 & 8: interlacing
+// ---------------------------------------------------------------------------
+// Deposits a unit point at r with TSC. plain and inter are deconvolved
+// A(k) / W(k) at the mode kn, without and with interlacing.
+
+struct InterlaceResult { std::complex<double> plain, inter; };
+
+/* Analytic value: sum_n W(k + n k_s) / W(k) exp(-i (k + n k_s).r), k_s = 2 pi / dx.
+   Interlacing keeps only the images with even nx + ny + nz. */
+static std::complex<double> sumImages(
+        const RealField3D &a, const int kn[3], const float r[3], bool only_even
+) {
+    constexpr int NMAX = 12;
+    std::complex<double> sum[2] = {1.0, 0.0};  // even, odd
+    for (int ax = 0; ax < 3; ++ax) {
+        std::complex<double> s[2] = {0.0, 0.0};
+        const double x = 2.0 * kn[ax] / a.ngrid[ax];  // k / k_Nyquist
+        for (int n = -NMAX; n <= NMAX; ++n) {
+            if (kn[ax] == 0 && n != 0)  continue;
+            double w = (n == 0) ? 1.0 : pow(x / (x + 2.0 * n), 3);
+            if (n % 2 != 0)  w = -w;  // sin^3(pi (x / 2 + n))
+            s[n % 2 != 0] += std::polar(
+                1.0, -a.k_fund[ax] * (kn[ax] + n * a.ngrid[ax]) * r[ax]) * w;
+        }
+        std::complex<double> even = sum[0] * s[0] + sum[1] * s[1],
+                             odd = sum[0] * s[1] + sum[1] * s[0];
+        sum[0] = even;  sum[1] = odd;
+    }
+    return only_even ? sum[0] : sum[0] + sum[1];
+}
+
+static InterlaceResult depositInterlaced(
+        RealField3D &a, RealField3D &b, const int kn[3], const float r[3]
+) {
+    float coord[3] = {r[0], r[1], r[2]};
+    a.zero_field_x();
+    a.reverseInterpolateTSC(coord, 1.0);
+    a.rawFftX2K();
+
+    for (int ax = 0; ax < 3; ++ax)
+        coord[ax] += 0.5f * b.dx[ax];
+    b.zero_field_x();
+    b.reverseInterpolateTSC(coord, 1.0);
+    b.rawFftX2K();
+
+    double window = 1;
+    for (int ax = 0; ax < 3; ++ax) {
+        double k = kn[ax] * a.k_fund[ax], x = 0.5 * k * a.dx[ax];
+        if (x != 0)  window *= pow(sin(x) / x, 3);
+    }
+
+    int ix = (kn[0] + a.ngrid[0]) % a.ngrid[0],
+        iy = (kn[1] + a.ngrid[1]) % a.ngrid[1];
+    size_t idx = kn[2] + a.ngrid_kz * (iy + a.ngrid[1] * static_cast<size_t>(ix));
+
+    InterlaceResult res;
+    res.plain = a.field_k[idx] / window;
+    a.averageInterlaced(b);
+    res.inter = a.field_k[idx] / window;
+    return res;
+}
+
+static void setupInterlaceMeshes(RealField3D &a, RealField3D &b) {
+    // Unequal cells and grid sizes to catch mixed axes.
+    const int ngrid[3] = {20, 18, 24};
+    const float dx[3] = {1.0f, 1.5f, 0.8f};
+    for (int ax = 0; ax < 3; ++ax) {
+        a.ngrid[ax] = ngrid[ax];
+        a.length[ax] = ngrid[ax] * dx[ax];
+        a.xyz0[ax] = 0;
+    }
+    b.copy(a);
+    a.construct(/*inp=*/true);
+    b.construct(/*inp=*/true);
+}
+
+int test_interlaced_images() {
+    RealField3D a(false), b(false);
+    setupInterlaceMeshes(a, b);
+    const int modes[4][3] = {{5, 0, 0}, {0, -4, 0}, {0, 0, 6}, {-4, 3, 5}};
+    const float r[3] = {8.23f, 11.9f, 7.51f};
+
+    int nfail = 0;
+    for (const auto &kn : modes) {
+        InterlaceResult res = depositInterlaced(a, b, kn, r);
+        double err_plain = std::abs(res.plain - sumImages(a, kn, r, false)),
+               err_inter = std::abs(res.inter - sumImages(a, kn, r, true));
+        if (err_plain < 2e-5 && err_inter < 2e-5)
+            continue;
+        fprintf(stderr, "ERROR test_interlaced_images (%d, %d, %d): "
+                "plain %.3e, interlaced %.3e\n",
+                kn[0], kn[1], kn[2], err_plain, err_inter);
+        ++nfail;
+    }
+    return nfail > 0;
+}
+
+int test_interlaced_power() {
+    /* Mean self-pair power over subcell positions at 0.8 x Nyquist in x.
+       Exact is 1. TSC aliasing adds (0.8 / 1.2)^6 = 0.088. */
+    RealField3D a(false), b(false);
+    setupInterlaceMeshes(a, b);
+    const int kn[3] = {8, -2, 3}, nsub = 5;
+    double plain = 0, one = 0, both = 0;
+
+    for (int i = 0; i < nsub * nsub * nsub; ++i) {
+        const int s[3] = {i / (nsub * nsub), (i / nsub) % nsub, i % nsub};
+        float r[3];
+        for (int ax = 0; ax < 3; ++ax)
+            r[ax] = (8.0f + (s[ax] + 0.3f) / nsub) * a.dx[ax];
+        InterlaceResult res = depositInterlaced(a, b, kn, r);
+        plain += std::norm(res.plain);
+        one += std::real(res.inter * std::conj(res.plain));
+        both += std::norm(res.inter);
+    }
+    const double n = nsub * nsub * nsub;
+    plain /= n;  one /= n;  both /= n;
+
+    if (plain > 1.08 && fabs(one - 1) < 1e-3 && fabs(both - 1) < 1e-3)
+        return 0;
+
+    fprintf(stderr, "ERROR test_interlaced_power: plain %.5f, one factor %.5f, "
+            "both factors %.5f\n", plain, one, both);
+    return 1;
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 
@@ -195,6 +324,8 @@ int main() {
     failures += test_cic_corner_weight();
     failures += test_tsc_adjoint();
     failures += test_cic_adjoint();
+    failures += test_interlaced_images();
+    failures += test_interlaced_power();
 
     if (failures == 0)
         printf("All real_field_3d interpolation tests passed.\n");
