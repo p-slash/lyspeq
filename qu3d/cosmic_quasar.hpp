@@ -339,10 +339,7 @@ public:
             assert(fidx == myomp::getThreadNum());
         #endif
         // -- core function
-            double *rrmat = GL_RMAT[myomp::getThreadNum()].get();
-            if (_rrmat)  rrmat = _rrmat.get();
-            else  ioh::continuumMargFileHandler.read(N, qFile->id, rrmat);
-
+            const double *rrmat = loadRmat();
             cblas_dsymv(CblasRowMajor, CblasUpper, N, 1.0,
                         rrmat, N, in, 1, 0, in_isig, 1);
 
@@ -359,16 +356,14 @@ public:
         #endif
     }
 
-    double* multInputWithMarg(const double *input) {
+    const double* multInputWithMarg(const double *input) {
         /* Output is in_isig */
         #ifdef DEBUG_IO
         try {
             assert(fidx == myomp::getThreadNum());
         #endif
         // -- core function
-            double *rrmat = GL_RMAT[myomp::getThreadNum()].get();
-            if (_rrmat)  rrmat = _rrmat.get();
-            else  ioh::continuumMargFileHandler.read(N, qFile->id, rrmat);
+            const double *rrmat = loadRmat();
             cblas_dsymv(CblasRowMajor, CblasUpper, N, 1.0,
                         rrmat, N, input, 1, 0, in_isig, 1);
         // --
@@ -407,6 +402,86 @@ public:
                 output[i] = input[i] / diag;
             }
         }
+    }
+
+    /* output = R (I + R S R)^-1 R . input, where A = I + S is the
+       within-sightline block (setCov) and R = I - U (U^T U)^-1 U^T projects out
+       the continuum templates U = isig x log(1 + z)^a, a = 0..order
+       (constructMarginalization). R is not needed, because this is equal to
+         W = A^-1 - A^-1 U (U^T A^-1 U)^-1 U^T A^-1.
+       order < 0 means W = A^-1. */
+    template <BDScale scale>
+    void multInvCovExactMarg(
+            const fidcosmo::ArinyoP3DModel *p3d_model,
+            const double *input, double *output, int order
+    ) {
+        const int nvecs = std::max(0, order + 1), nrhs = nvecs + 1;
+        double *ccov = GL_CCOV[myomp::getThreadNum()].get();
+        setCov<scale>(p3d_model, ccov);
+
+        /* Orthonormal templates (twice is enough Gram-Schmidt), centered in
+           log(1 + z) for stability. The span is the same as U. */
+        std::vector<double> U(nvecs * N);
+        const double x0 = log(qFile->wave()[N / 2]);
+        for (int a = 0; a < nvecs; ++a) {
+            double *u = U.data() + a * N;
+            for (int i = 0; i < N; ++i)
+                u[i] = isig[i] * fast_pow(log(qFile->wave()[i]) - x0, a);
+            mxhelp::normalize_vector(N, u);
+            /* Doing the projection pass twice helps reduce floating-point
+               residuals, improving orthogonality. */
+            for (int rep = 0; rep < 2; ++rep) {
+                for (int b = 0; b < a; ++b) {
+                    const double *v = U.data() + b * N;
+                    cblas_daxpy(N, -cblas_ddot(N, v, 1, u, 1), v, 1, u, 1);
+                }
+                mxhelp::normalize_vector(N, u);
+            }
+        }
+
+        /* Solve A . X = [input, U]. Row-major, column 0 is the input. */
+        std::vector<double> X(N * nrhs);
+        for (int i = 0; i < N; ++i) {
+            X[i * nrhs] = input[i];
+            for (int a = 0; a < nvecs; ++a)
+                X[i * nrhs + a + 1] = U[i + a * N];
+        }
+
+        lapack_int info = LAPACKE_dposv(LAPACK_ROW_MAJOR, 'U', N, nrhs,
+                                        ccov, N, X.data(), nrhs);
+        if (info != 0) {
+            // Same diagonal as the fallback of blockRandom.
+            LOG::LOGGER.ERR(
+                "CosmicQuasar::multInvCovExactMarg::LAPACKE_dposv failed for "
+                "%ld with info = %d. Using the diagonal.\n", qFile->id, info);
+            const double var = _whichBDInterp1D<scale>(p3d_model)->get()[0];
+            for (int i = 0; i < N; ++i) {
+                double isigG = isig[i] * growth[i];
+                double diag = 1.0 + var * isigG * isigG;
+                X[i * nrhs] = input[i] / diag;
+                for (int a = 0; a < nvecs; ++a)
+                    X[i * nrhs + a + 1] = U[i + a * N] / diag;
+            }
+        }
+
+        cblas_dcopy(N, X.data(), nrhs, output, 1);
+        if (nvecs == 0)  return;
+
+        std::vector<double> UtAiU(nvecs * nvecs), coef(nvecs);
+        for (int a = 0; a < nvecs; ++a) {
+            const double *u = U.data() + a * N;
+            coef[a] = cblas_ddot(N, u, 1, X.data(), nrhs);
+            for (int b = 0; b < nvecs; ++b)
+                UtAiU[b + a * nvecs] =
+                    cblas_ddot(N, u, 1, X.data() + b + 1, nrhs);
+        }
+        info = LAPACKE_dposv(LAPACK_ROW_MAJOR, 'U', nvecs, 1,
+                             UtAiU.data(), nvecs, coef.data(), 1);
+        if (info != 0)
+            throw std::runtime_error(
+                "CosmicQuasar::multInvCovExactMarg: singular templates.");
+        for (int a = 0; a < nvecs; ++a)
+            cblas_daxpy(N, -coef[a], X.data() + a + 1, nrhs, output, 1);
     }
 
     /* Within-sightline (BD) pair histogram. Every pair (i, j) on this
@@ -597,50 +672,41 @@ public:
         return !((ninc_i < (N * ratio)) || (ninc_j < (M * ratio)));
     }
 
-    void constructMarginalization(int order) {
-        /* assumes order >= 0 */
-        int nvecs = order + 1;
-
+    void getMarginalization(int order) {
+        /* assumes order >= 0. Saves the marginalization matrix in GL_CCOV. */
+        const int nvecs = order + 1;
         double *ccov = GL_CCOV[myomp::getThreadNum()].get(),
                *rrmat = GL_RMAT[myomp::getThreadNum()].get();
-
-        auto Emat = std::make_unique<double[]>(nvecs * nvecs);
-        std::vector<std::unique_ptr<double[]>> uvecs(nvecs);
-        for (int a = 0; a < nvecs; ++a)
-            uvecs[a] = std::make_unique<double[]>(N);
-
-        std::copy_n(isig, N, uvecs[0].get());  // Zeroth order
-        for (int a = 1; a < nvecs; ++a)
-            for (int i = 0; i < N; ++i)
-                uvecs[a][i] = isig[i] * fast_pow(log(qFile->wave()[i]), a);
-
-        for (int a = 0; a < nvecs; ++a)
-            mxhelp::normalize_vector(N, uvecs[a].get());
-
+        /* Orthonormal templates (twice is enough Gram-Schmidt), centered in
+           log(1 + z) for stability. The span is the same as U. */
+        std::vector<double> uvecs(nvecs * N);
+        const double x0 = log(qFile->wave()[N / 2]);
         for (int a = 0; a < nvecs; ++a) {
-            for (int b = 0; b < nvecs; ++b) {
-                Emat[b + a * nvecs] = cblas_ddot(
-                    N, uvecs[a].get(), 1, uvecs[b].get(), 1);
-
-                // if (a == b)
-                // assert(fabs(Emat[a * (1 + nvecs)] - 1.0) < DOUBLE_EPSILON);
+            double *u = uvecs.data() + a * N;
+            for (int i = 0; i < N; ++i)
+                u[i] = isig[i] * fast_pow(log(qFile->wave()[i]) - x0, a);
+            mxhelp::normalize_vector(N, u);
+            for (int rep = 0; rep < 2; ++rep) {
+                for (int b = 0; b < a; ++b) {
+                    const double *v = uvecs.data() + b * N;
+                    cblas_daxpy(N, -cblas_ddot(N, v, 1, u, 1), v, 1, u, 1);
+                }
+                mxhelp::normalize_vector(N, u);
             }
         }
-
-        mxhelp::LAPACKE_InvertMatrixLU(Emat.get(), nvecs);
-
-        // Get (N + Sigma)^(-1)
         std::fill_n(ccov, N * N, 0);
         for (int i = 0; i < N; ++i)
             ccov[i * (N + 1)] = 1.0;
         for (int a = 0; a < nvecs; ++a)
-            for (int b = 0; b < nvecs; ++b)
-                cblas_dger(CblasRowMajor, N, N, -1.0 * Emat[b + a * nvecs],
-                           uvecs[a].get(), 1, uvecs[b].get(), 1, ccov, N);
-
-        mxhelp::LAPACKE_sym_posdef_sqrt(ccov, N, uvecs[0].get(), rrmat);
+            cblas_dsyr(CblasRowMajor, CblasUpper, N, -1.0,
+                        uvecs.data() + a * N, 1, ccov, N);
+        mxhelp::LAPACKE_sym_posdef_sqrt(ccov, N, uvecs.data(), rrmat);
+    }
+    void constructMarginalization(int order) {
+        /* assumes order >= 0 */
+        getMarginalization(order);
+        double *ccov = GL_CCOV[myomp::getThreadNum()].get();
         mxhelp::copyUpperToLower(ccov, N);
-
         ioh::continuumMargFileHandler.write(ccov, N, qFile->id, fidx);
     }
 
@@ -854,6 +920,12 @@ public:
         GL_RMAT.resize(myomp::getMaxNumThreads());
         for (auto it = GL_RMAT.begin(); it != GL_RMAT.end(); ++it)
             *it = std::make_unique<double[]>(GL_SIZE);
+    }
+    const double *loadRmat() {
+        double *rrmat = GL_RMAT[myomp::getThreadNum()].get();
+        if (_rrmat)  rrmat = _rrmat.get();
+        else ioh::continuumMargFileHandler.read(N, qFile->id, rrmat);
+        return rrmat;
     }
 
     static double *getCovInOmp() {

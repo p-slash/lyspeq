@@ -311,7 +311,7 @@ void Qu3DEstimator::replaceDeltasWithGaussianField() {
             }
         }
 
-        if (use_yamamoto)
+        if (specifics::USE_YAMAMOTO)
             addYamamotoGaussianMesh();
         else {
             mesh.fillRndNormal(rngs);
@@ -744,13 +744,15 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
        makes b2 noisy at k' where C is large or marginalized. b1 and b2 are
        most correlated when M is close to C.
 
-       Continuum marginalization: C^-1 . R = C^-1 for the saved projection
-       matrix R (R_D). b2 = x^T . W^T . Qk' . W . x needs
-       C^-1 . M . W^T = C^-1, which holds for W = M^-1 and W = R . M^-1.
-       We use the latter, because it also removes the noise due to the
-       continuum templates from b2. The order matters: R . M^-1 . R of
-       preconditionerSolution does not satisfy this condition, so it cannot
-       be used for b2.
+       Continuum marginalization: C^-1 . R = C^-1 for the projection matrix R
+       (R_D). b2 = x^T . W^T . Qk' . W . x needs C^-1 . M . W^T = C^-1, which
+       holds for W = M^-1, W = R . M^-1 and the exact marginalized inverse
+           W = M^-1 - M^-1 . U . (U^T . M^-1 . U)^-1 . U^T . M^-1,
+       where U are the continuum templates. We use the last one
+       (preconditionerSolution), because it removes the noise due to U from b2.
+       Note R . M^-1 . R does not satisfy this condition.
+
+       Without CG, C^-1 = W. Then b1 = b2, and one solution is enough.
 
        For correct Response matrix b2 should be computed using the full
        derivative matrix in Qk'.
@@ -762,8 +764,8 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
     mc1 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
     mc2 = std::make_unique<double[]>(bins::NUMBER_OF_P_BANDS);
 
-    // C = M without CG and marginalization. Then, b1 = b2.
-    const bool same_traces = (max_conj_grad_steps <= 0) && !CONT_MARG_ENABLED;
+    // W = C^-1 without CG, with or without marginalization. Then, b1 = b2.
+    const bool same_traces = max_conj_grad_steps <= 0;
 
     LOG::LOGGER.STD("Estimating x^T.C^-1.Qk.C^-1.x and x^T.W^T.Qk'.W.x "
                     "with block-diagonal randoms.\n");
@@ -774,35 +776,26 @@ void Qu3DEstimator::estimateFisherUsingCorrelatedTraces() {
     for (; mch_zEz.nmc <= max_monte_carlos; ++mch_zEz, ++mch_zQz) {
         /* truth = N^-1/2 . x, which is what CGD takes in.
         No antithetic pairs: the estimate is even in x, so -x would repeat
-        the same sample.
-        schedule(static, 8) is required, because R_D files are read in the
-        order they are written. */
-        #pragma omp parallel for schedule(static, 8)
-        for (auto &qso : quasars) {
+        the same sample. */
+        #pragma omp parallel for schedule(dynamic, 4)
+        for (auto &qso : quasars)
             qso->blockRandom<BDScale::Total>(
                 rngs[myomp::getThreadNum()], p3d_model.get());
 
-            if (same_traces)  continue;
-            qso->multInvCov<BDScale::Total>(
-                p3d_model.get(), qso->truth, qso->in);
-            if (CONT_MARG_ENABLED) {
-                qso->multInputWithMarg(qso->in);  // output is in_isig
-                std::copy_n(qso->in_isig, qso->N, qso->in);
-            }
-            qso->multIsigInVector();
+        /* b2: calculate W . x into *in. This must come before CGD, because CGD
+        modifies truth with marginalization. */
+        preconditionerSolution();
+        multiplyDerivVectors(mc1.get(), mc2.get(), mch_zQz.getLocalMcs());
+
+        if (same_traces) {
+            std::copy_n(mch_zQz.getLocalMcs(), bins::NUMBER_OF_P_BANDS,
+                        mch_zEz.getLocalMcs());
         }
-
-        /* b2 comes first, because CGD modifies truth with marginalization. */
-        if (!same_traces)
-            multiplyDerivVectors(mc1.get(), mc2.get(), mch_zQz.getLocalMcs());
-
-        /* calculate C^-1 . x into *in */
-        conjugateGradientDescent();
-        multiplyDerivVectors(mc1.get(), mc2.get(), mch_zEz.getLocalMcs());
-
-        if (same_traces)
-            std::copy_n(mch_zEz.getLocalMcs(), bins::NUMBER_OF_P_BANDS,
-                        mch_zQz.getLocalMcs());
+        else {
+            /* b1: calculate C^-1 . x into *in */
+            conjugateGradientDescent();
+            multiplyDerivVectors(mc1.get(), mc2.get(), mch_zEz.getLocalMcs());
+        }
 
         ++prog_tracker;
         CONTINUE_CONDITION(mch_zEz.nmc)
@@ -863,8 +856,7 @@ void Qu3DEstimator::estimateFisherDirect() {
     // This would not work predeconvolve is false
     for (size_t jz = 0; jz < mesh_rnd.ngrid_kz; ++jz)
         mesh_rnd.iasgn_window_z2[jz] *=
-            mesh_rnd.invtotalvol
-            * p3d_model->getSpectroWindow2(jz * mesh.k_fund[2]);
+            mesh_rnd.invtotalvol * getSpectroWindow2(jz * mesh.k_fund[2]);
 
     LOG::LOGGER.STD("  Using preconditioner as solution.\n");
 
@@ -893,7 +885,7 @@ void Qu3DEstimator::estimateFisherDirect() {
         // Note mesh_rnd.iasgn_window_z2 is update in the beginning of this
         // function with correct normalization.
         mesh_rnd.sharpen2();
-        if (bins::SUBTRACT_BD_DERIVATIVES) {
+        if (specifics::SUBTRACT_BD_DERIVATIVES) {
             // Save in * growth into residual for later access in multDerivMatrixVec
             #pragma omp parallel for
             for (auto &qso : quasars)

@@ -240,9 +240,8 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
 
     static auto _spectroWindow2 = [this]() {
         auto ptr = std::make_unique<double[]>(mesh.ngrid_kz);
-        for (size_t i = 0; i < mesh.ngrid_kz; ++i) {
-            ptr[i] = p3d_model->getSpectroWindow2(i * mesh.k_fund[2]);
-        }
+        for (size_t i = 0; i < mesh.ngrid_kz; ++i)
+            ptr[i] = getSpectroWindow2(i * mesh.k_fund[2]);
         return ptr;
     }();
 
@@ -254,7 +253,7 @@ void Qu3DEstimator::multiplyDerivVectorsMesh(
         &mesh, other, predeconvolve_cic_window);
 
     // With PP derivatives, the mesh carries only the long-range part.
-    const double rl2 = bins::USE_PP_DERIVATIVES
+    const double rl2 = specifics::USE_PP_DERIVATIVES
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
 
     const int nmax = bins::NUMBER_OF_P_BANDS;
@@ -313,7 +312,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
     static auto _spectroWindow2 = [this]() {
         auto ptr = std::make_unique<double[]>(mesh.ngrid_kz);
         for (size_t i = 0; i < mesh.ngrid_kz; ++i)
-            ptr[i] = p3d_model->getSpectroWindow2(i * mesh.k_fund[2]);
+            ptr[i] = getSpectroWindow2(i * mesh.k_fund[2]);
         return ptr;
     }();
     static auto kz_power = std::make_unique<double[]>(mesh_kz_max);
@@ -322,7 +321,7 @@ void Qu3DEstimator::multiplyDerivVectorsMeshYamamoto(double *lout) {
     _reverseInterpolate(mesh, quasars, [](const CosmicQuasar *q) {return q->in;});
     mesh.rawFftX2K();
 
-    const double rl2 = bins::USE_PP_DERIVATIVES
+    const double rl2 = specifics::USE_PP_DERIVATIVES
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
 
     /* Copy the unweighted A_0 into mesh_ya: it is the n = 0 moment.

@@ -59,6 +59,11 @@
  *   NeighborsCache: Path to neighbors cache file.
  *   ReverseInterpolationThreadNum: Number of threads for reverse interpolation.
  *   PowerSpectrumBinningMethod: (int) 0: Tophat, 1: Triangular
+ *   UseYamamotoDerivatives: If >0, use Yamamoto derivatives on the mesh.
+ *      Local line-of-sight (Yamamoto) multipoles on the mesh, computed with
+        Cartesian moments (Bianchi et al. 2015). Spherical coordinates only.
+ *   DeconvolveSpectrographWindow: If >0, deconvolve spectrograph window.
+ *   DevolveWithRedshift: If >0, devolve with redshift
  */
 const config_map qu3d_default_parameters ({
     {"NGRID_X", "1024"}, {"NGRID_Y", "256"}, {"NGRID_Z", "64"},
@@ -82,7 +87,8 @@ const config_map qu3d_default_parameters ({
     {"DeconvolveCICWindow", "1"}, {"MixtureFactorForAs", "1.0"},
     {"ReverseInterpolationThreadNum", "3"},
     {"PowerSpectrumBinningMethod", "1"}, {"EstimateKtoNPower", "2"},
-    {"UsePpDerivatives", "-1"}, {"UseYamamotoDerivatives", "-1"}
+    {"UsePpDerivatives", "-1"}, {"UseYamamotoDerivatives", "-1"},
+    {"DeconvolveSpectrographWindow", "-1"}, {"DevolveWithRedshift", "1"},
 });
 
 
@@ -91,9 +97,6 @@ class Qu3DEstimator
     ConfigFile &config;
 
     bool pp_enabled, absolute_tolerance, predeconvolve_cic_window;
-    /* Local line-of-sight (Yamamoto) multipoles on the mesh, computed with
-       Cartesian moments (Bianchi et al. 2015). Spherical coordinates only. */
-    bool use_yamamoto = false;
     int max_conj_grad_steps, max_monte_carlos, pade_order;
     double tolerance, mc_tol, radius, rscale_factor, effective_chi;
     double shrink_factor_for_sqrt, mixture_factor_for_as;

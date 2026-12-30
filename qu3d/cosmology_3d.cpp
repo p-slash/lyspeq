@@ -160,14 +160,12 @@ void FlatLCDM::_readFile(const std::string &fname) {
     lnp_colnum = fits_file.getColumnNumber(lnp_colname);
     fits_file.check();
 
-    std::vector<double> lnk, lnP;
-    lnk.resize(N);  lnP.resize(N);
+    std::vector<double> lnk(N), lnP(N);
     fits_file.readColumn(lnk_colnum, N, lnk.data());
     fits_file.readColumn(lnp_colnum, N, lnP.data());
     fits_file.check();
 
     double dlnk = lnk[1] - lnk[0];
-
     for (int i = 1; i < N - 1; ++i)
         if (fabs(lnk[i + 1] - lnk[i] - dlnk) > 1e-8)
             throw std::runtime_error(
@@ -249,7 +247,14 @@ std::vector<double> FlatLCDM::_appendLinearExtrapolation(
 
 
 void FlatLCDM::write(ioh::Qu3dFile *out) {
-    out->write(interp_lnp_linear->get(), interp_lnp_linear->size(), "PLIN_APPD");
+    ioh::FitsFileSlim &fts = out->fits_file;
+    if(!fts)  return;
+    long naxes[1] = {interp_lnp_linear->size()};
+    fts.createImage(1, naxes, "PLIN_APPD");
+    fts.writeKey("LNK1", interp_lnp_linear->getX1());
+    fts.writeKey("DLNK", interp_lnp_linear->getDx());
+    fts.writeImage(interp_lnp_linear->size(), interp_lnp_linear->get());
+    fts.check();
 }
 
 
@@ -278,7 +283,7 @@ ArinyoP3DModel::ArinyoP3DModel(ConfigFile &config) {
     L_HCD = config.getDouble("L_HCD");
     beta_metal = config.getDouble("beta_metal");
     sigma_v = config.getDouble("sigma_v");
-    spectro_off = config.getInteger("TurnoffSpectrographResolution") > 0;
+    // spectro_off = config.getInteger("TurnoffSpectrographResolution") > 0;
     growth_off = config.getInteger("TurnoffRedshiftEvolution") > 0;
 
     KMAX_HALO = std::min(1.5, k_p);
@@ -330,9 +335,7 @@ void ArinyoP3DModel::construct(bool use_yamamoto) {
 
 
 double ArinyoP3DModel::getSpectroWindow2(double kz) const {
-    if (spectro_off)
-        return 1.0;
-    
+    // if (spectro_off)  return 1.0;
     if (kz == 0)  return 1;
     double kr = kz * _sigma_mpc, kv = kz * _deltar_mpc / 2.0;
     kr *= kr;
@@ -612,7 +615,7 @@ void ArinyoP3DModel::_getCorrFunc1dL() {
 void ArinyoP3DModel::_calcMultipoles() {
     constexpr int N = 100;
     constexpr double dlnk = 0.02;
-    const int nlnk = ceil((LNKMAX - LNKMIN) / dlnk);
+    const int nlnk = ceil((LNKMAX - LNKMIN) / dlnk) + 1;
 
     double xi[N], wi[N], pell[N];
     double p3d_l[nlnk];
@@ -738,8 +741,7 @@ double ArinyoP3DModel::evalExplicit(double k, double kz) const {
     result *= exp(-kill_cut_ * kill_cut_);
     #endif
 
-    if (spectro_off)
-        return result;
+    // if (spectro_off)  return result;
 
     if ((_sigma_mpc == 0) && (_deltar_mpc == 0))
         return result;
@@ -812,9 +814,7 @@ void ArinyoP3DModel::write(ioh::Qu3dFile *out) {
         for (int iz = 0; iz < nlnk; ++iz)
             pmarr[iz + l * nlnk] = evalP3dL(karr[iz], l);
 
-    for (int l = 0; l < p3d_ell_T.getNell(); ++ l)
-        out->write(pmarr + l * nlnk, nlnk,
-                   std::string("P3D_L") + std::to_string(2 * l));
+    out->write2D(pmarr, nlnk, p3d_ell_T.getNell(), "P3D_ELL_T");
     out->flush();
 
     constexpr int nr = 512, nr2 = nr * nr;
@@ -844,14 +844,10 @@ void ArinyoP3DModel::write(ioh::Qu3dFile *out) {
     out->write(cfsarr, nr, "CFMODEL_T_1D");
     out->flush();
 
-    for (int i = 0; i < nr; ++i) {
+    for (int i = 0; i < nr; ++i)
         for (int l = 0; l < xi_ell_T.getNell(); ++l)
             cfsarr[i + l * nr] = xi_ell_T.evaluateEll(l, log(rarr[i]));
-    }
-
-    for (int l = 0; l < xi_ell_T.getNell(); ++ l)
-        out->write(cfsarr + l * nr, nr,
-                   std::string("Xiell_L") + std::to_string(2 * l));
+    out->write2D(cfsarr, nr, xi_ell_T.getNell(), "Xiell_T");
     out->flush();
 
     /*

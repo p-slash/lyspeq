@@ -124,6 +124,7 @@ namespace ioh {
         FitsFileSlim(fitsfile *fptr) : fits_file(fptr), status(0) {};
         void set(fitsfile *fptr) { fits_file = fptr; status = 0; }
         fitsfile* get() const { return fits_file; }
+        explicit operator bool() const { return fits_file != nullptr; }
         void open(const std::string &fname, int mode=READONLY) {
             fits_open_file(&fits_file, fname.c_str(), mode, &status);
         }
@@ -239,7 +240,7 @@ namespace ioh {
         void writeImage(long nelements, const double *data) {
             fits_write_img(fits_file, TDOUBLE, 1, nelements, (void *) data, &status);
         }
-        void flush() { fits_flush_file(fits_file, &status); }
+        void flush() { fits_flush_buffer(fits_file, 0, &status); }
     };
 }
 

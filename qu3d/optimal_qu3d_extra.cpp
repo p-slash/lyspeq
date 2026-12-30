@@ -170,7 +170,8 @@ namespace {
     double _bd_window_integrand(double x, void *vp) {
         const BdWindowParams *p = static_cast<const BdWindowParams*>(vp);
         const double pl = legendre(p->L, x);
-        return pl * pl * p3d_model->getSpectroWindow2(p->k * x);
+        double s = getSpectroWindow2(p->k * x);
+        return pl * pl * s;
     }
 }
 
@@ -230,8 +231,8 @@ void Qu3DEstimator::constructDerivTableBD() {
     /* With PP derivatives, the mesh carries only the long-range part. The
        table must match the mesh if it is subtracted, or be the short-range
        complement if it is added. */
-    const bool short_range = !bins::SUBTRACT_BD_DERIVATIVES;
-    const double rl2 = bins::USE_PP_DERIVATIVES
+    const bool short_range = !specifics::SUBTRACT_BD_DERIVATIVES;
+    const double rl2 = specifics::USE_PP_DERIVATIVES
         ? p3d_model->getLongScale() * p3d_model->getLongScale() : 0.0;
 
     auto kernel = [&window, rl2, short_range](int ell, int ik, double k) {
